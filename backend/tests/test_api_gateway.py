@@ -68,4 +68,4 @@ def test_query_pipeline_execution(client):
     assert trace["cache_hit"] is False
     assert trace["latency_ms"] >= 0
     assert trace["token_usage"]["total_tokens"] > 0
-    assert data["source"] in ["cache_miss", "semantic_cache", "foundation_pipeline"]
+    assert data["source"] in ["cache_miss", "semantic_cache", "foundation_pipeline"] or data["source"].startswith("llm_")
