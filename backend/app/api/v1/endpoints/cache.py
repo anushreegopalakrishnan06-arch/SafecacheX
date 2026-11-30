@@ -20,19 +20,21 @@ router = APIRouter()
 
 @router.get("", response_model=CacheListResponse, summary="List semantic cache entries")
 def list_cache_entries(
-    tenant_id: Optional[str] = "default-tenant",
+    tenant_id: Optional[str] = Query(None, description="Optional tenant ID or name filter; omit to list all"),
     search: Optional[str] = None,
     trust_status: Optional[str] = None,
     page: int = Query(1, ge=1),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
 ):
-    eff_tenant = tenant_id or (user.tenant_id if user else "default-tenant")
     query = select(CacheEntry).where(CacheEntry.is_active == True)
 
-    if eff_tenant:
-        query = query.where(CacheEntry.tenant_id == eff_tenant)
+    if tenant_id:
+        from app.models.entities import Tenant
+        t = db.query(Tenant).filter((Tenant.id == tenant_id) | (Tenant.name == tenant_id)).first()
+        matched_id = t.id if t else tenant_id
+        query = query.where(CacheEntry.tenant_id == matched_id)
     if trust_status:
         query = query.where(CacheEntry.trust_status == trust_status)
     if search:
