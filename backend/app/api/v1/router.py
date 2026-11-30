@@ -1,5 +1,17 @@
 from fastapi import APIRouter
-from app.api.v1.endpoints import health, auth, query, cache, trust, router as model_endpoints, knowledge
+from app.api.v1.endpoints import (
+    health,
+    auth,
+    query,
+    cache,
+    trust,
+    router as model_endpoints,
+    knowledge,
+    security,
+    freshness,
+    async_verify,
+    cost,
+)
 
 api_router = APIRouter()
 
@@ -9,4 +21,8 @@ api_router.include_router(cache.router, prefix="/cache", tags=["Semantic Cache E
 api_router.include_router(trust.router, prefix="/trust", tags=["Trust & Verification"])
 api_router.include_router(model_endpoints.router, prefix="/router", tags=["Adaptive Model Router"])
 api_router.include_router(knowledge.router, prefix="/knowledge", tags=["RAG & Knowledge Base"])
+api_router.include_router(security.router, prefix="/security", tags=["Security Center"])
+api_router.include_router(freshness.router, prefix="/freshness", tags=["Knowledge Freshness"])
+api_router.include_router(async_verify.router, prefix="/async-verify", tags=["Async Verification"])
+api_router.include_router(cost.router, prefix="/cost", tags=["Cost & Eviction Management"])
 api_router.include_router(query.router, tags=["Query Pipeline"])

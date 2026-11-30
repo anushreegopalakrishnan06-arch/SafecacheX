@@ -29,6 +29,7 @@ from app.services.rag.knowledge_store import knowledge_store
 from app.services.llm.generator import llm_generator
 from app.services.llm.validator import answer_validator
 from app.services.cache.admission_engine import cache_admission_engine
+from app.services.security.cache_security_engine import cache_security_engine
 
 router = APIRouter()
 
@@ -73,6 +74,32 @@ def submit_query(
             tenant = Tenant(id=tenant_id, name=tenant_id, description="Auto-provisioned tenant")
             db.add(tenant)
             db.flush()
+
+    # Step 1.5: Cache Security Engine (Module 13: Prompt Injection / Poisoning Check)
+    is_safe, threat_type, severity = cache_security_engine.inspect_query(
+        db=db,
+        query=query_in.query,
+        tenant_id=tenant.id,
+        request_id=request_id,
+    )
+    if not is_safe:
+        duration_ms = (time.perf_counter() - start_time) * 1000
+        trace = TraceMetadata(
+            request_id=request_id,
+            cache_hit=False,
+            wrong_cache_candidate_detected=False,
+            rejection_reason=f"Security Gate Intercepted: {threat_type} ({severity})",
+            selected_model="security_blocked",
+            latency_ms=round(duration_ms, 2),
+            cache_admission_status="SECURITY_BLOCKED",
+        )
+        return QueryResponse(
+            request_id=request_id,
+            query=query_in.query,
+            answer=f"[Security Alert: Request Blocked] A {threat_type} ({severity}) was intercepted by SafeCache X Security Gate.",
+            source="security_blocked",
+            trace=trace,
+        )
 
     # Step 2: Query Processing (Clean, Normalize, Intent, Entity, Numerical, PII check)
     processed = query_processor.process(query_in.query)
