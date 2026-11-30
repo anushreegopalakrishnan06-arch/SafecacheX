@@ -21,8 +21,11 @@ import {
   Trash2,
   ExternalLink,
   Sliders,
+  AlertOctagon,
+  HelpCircle,
+  Filter,
 } from 'lucide-react';
-import { QueryResponse, SystemHealth } from './types';
+import { QueryResponse, SystemHealth, TrustMetrics, VerificationLogItem } from './types';
 
 interface CacheEntryItem {
   id: string;
@@ -58,6 +61,12 @@ export function App() {
   const [newEntryQuery, setNewEntryQuery] = useState('');
   const [newEntryAnswer, setNewEntryAnswer] = useState('');
 
+  // Trust & Verification state
+  const [trustMetrics, setTrustMetrics] = useState<TrustMetrics | null>(null);
+  const [verificationLogs, setVerificationLogs] = useState<VerificationLogItem[]>([]);
+  const [trustLoading, setTrustLoading] = useState(false);
+  const [verdictFilter, setVerdictFilter] = useState<string>('');
+
   useEffect(() => {
     fetchHealth();
     const interval = setInterval(fetchHealth, 10000);
@@ -67,8 +76,10 @@ export function App() {
   useEffect(() => {
     if (activeTab === 'cache') {
       fetchCacheEntries();
+    } else if (activeTab === 'trust') {
+      fetchTrustData();
     }
-  }, [activeTab]);
+  }, [activeTab, verdictFilter]);
 
   const fetchHealth = async () => {
     try {
@@ -173,6 +184,50 @@ export function App() {
     }
   };
 
+  const fetchTrustData = async () => {
+    setTrustLoading(true);
+    try {
+      const metricsUrl = '/api/v1/trust/metrics';
+      const logsUrl = verdictFilter
+        ? `/api/v1/trust/logs?verdict=${verdictFilter}&limit=50`
+        : '/api/v1/trust/logs?limit=50';
+
+      const [metricsRes, logsRes] = await Promise.all([
+        fetch(metricsUrl),
+        fetch(logsUrl),
+      ]);
+
+      if (metricsRes.ok) {
+        const m = await metricsRes.json();
+        setTrustMetrics(m);
+      }
+      if (logsRes.ok) {
+        const l = await logsRes.json();
+        setVerificationLogs(l.items || []);
+      }
+    } catch (e) {
+      console.error('Failed to load trust telemetry:', e);
+    } finally {
+      setTrustLoading(false);
+    }
+  };
+
+  const handleQuarantine = async (entryId: string) => {
+    if (!entryId) return;
+    if (!confirm(`Are you sure you want to QUARANTINE cache entry ${entryId}? It will immediately be isolated from serving users.`)) return;
+
+    try {
+      const res = await fetch(`/api/v1/trust/quarantine/${entryId}`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        fetchTrustData();
+      }
+    } catch (e) {
+      console.error('Quarantine operation failed:', e);
+    }
+  };
+
   return (
     <div className="flex h-screen bg-[#0B0F17] text-gray-100 font-sans overflow-hidden">
       {/* Sidebar */}
@@ -231,7 +286,7 @@ export function App() {
               <Activity className="w-3.5 h-3.5 text-teal-400" /> Engine
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-              Phase 2 Active
+              Phase 3 Active
             </span>
           </div>
           <div className="text-gray-400 text-[10px] space-y-0.5">
@@ -453,6 +508,123 @@ export function App() {
                         <p className="text-xs font-bold text-blue-400 mt-1 capitalize">{queryResult.trace.selected_model}</p>
                       </div>
                     </div>
+
+                    {/* Phase 3: Multi-Dimensional Trust & Wrong Hit Evaluation Card */}
+                    {queryResult.trace.multi_dim_analysis && (
+                      <div className="p-4 rounded-lg bg-[#0c1322] border border-gray-800 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-800/80 pb-2">
+                          <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <ShieldCheck className="w-4 h-4 text-teal-400" />
+                            Multi-Dimensional Trust Decision (TDO)
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {queryResult.trace.wrong_cache_candidate_detected && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                                WRONG HIT INTERCEPTED
+                              </span>
+                            )}
+                            <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold ${
+                              queryResult.trace.tdo_decision === 'SERVE'
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : queryResult.trace.tdo_decision === 'REVALIDATE'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : queryResult.trace.tdo_decision === 'QUARANTINE'
+                                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                                : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                            }`}>
+                              Verdict: {queryResult.trace.tdo_decision}
+                            </span>
+                          </div>
+                        </div>
+
+                        {queryResult.trace.rejection_reason && (
+                          <div className="p-2.5 rounded bg-red-950/40 border border-red-800/40 text-[11px] text-red-300 flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                            <div>
+                              <strong className="font-semibold text-red-200">Rejection Reason: </strong>
+                              {queryResult.trace.rejection_reason}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Multi-Dimensional Metrics Breakdown */}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <div className="flex justify-between text-gray-400">
+                              <span>Semantic Sim (30%)</span>
+                              <span className="text-teal-400 font-mono">{(queryResult.trace.multi_dim_analysis.semantic_similarity * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1 rounded-full mt-1.5 overflow-hidden">
+                              <div className="bg-teal-500 h-full rounded-full" style={{ width: `${queryResult.trace.multi_dim_analysis.semantic_similarity * 100}%` }}></div>
+                            </div>
+                          </div>
+
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <div className="flex justify-between text-gray-400">
+                              <span>Intent Sim (20%)</span>
+                              <span className="text-teal-400 font-mono">{(queryResult.trace.multi_dim_analysis.intent_similarity * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1 rounded-full mt-1.5 overflow-hidden">
+                              <div className="bg-teal-500 h-full rounded-full" style={{ width: `${queryResult.trace.multi_dim_analysis.intent_similarity * 100}%` }}></div>
+                            </div>
+                          </div>
+
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <div className="flex justify-between text-gray-400">
+                              <span>Entity Match (20%)</span>
+                              <span className="text-teal-400 font-mono">{(queryResult.trace.multi_dim_analysis.entity_matching * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1 rounded-full mt-1.5 overflow-hidden">
+                              <div className="bg-teal-500 h-full rounded-full" style={{ width: `${queryResult.trace.multi_dim_analysis.entity_matching * 100}%` }}></div>
+                            </div>
+                          </div>
+
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <div className="flex justify-between text-gray-400">
+                              <span>Numerical Cons (15%)</span>
+                              <span className="text-teal-400 font-mono">{(queryResult.trace.multi_dim_analysis.numerical_consistency * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1 rounded-full mt-1.5 overflow-hidden">
+                              <div className="bg-teal-500 h-full rounded-full" style={{ width: `${queryResult.trace.multi_dim_analysis.numerical_consistency * 100}%` }}></div>
+                            </div>
+                          </div>
+
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <div className="flex justify-between text-gray-400">
+                              <span>Context & Bounds (15%)</span>
+                              <span className="text-teal-400 font-mono">{(queryResult.trace.multi_dim_analysis.context_compatibility * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1 rounded-full mt-1.5 overflow-hidden">
+                              <div className="bg-teal-500 h-full rounded-full" style={{ width: `${queryResult.trace.multi_dim_analysis.context_compatibility * 100}%` }}></div>
+                            </div>
+                          </div>
+
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <div className="flex justify-between text-gray-400">
+                              <span>Weighted Trust</span>
+                              <span className="text-emerald-400 font-bold font-mono">{(queryResult.trace.multi_dim_analysis.overall_weighted_score * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-gray-800 h-1 rounded-full mt-1.5 overflow-hidden">
+                              <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${queryResult.trace.multi_dim_analysis.overall_weighted_score * 100}%` }}></div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Mismatch Flags */}
+                        {queryResult.trace.multi_dim_analysis.mismatch_flags && queryResult.trace.multi_dim_analysis.mismatch_flags.length > 0 && (
+                          <div className="space-y-1 pt-1">
+                            <p className="text-[10px] text-gray-400 font-semibold">Active Discrepancy & Constraint Flags:</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {queryResult.trace.multi_dim_analysis.mismatch_flags.map((flag, idx) => (
+                                <span key={idx} className="px-2 py-0.5 rounded text-[10px] font-mono bg-red-500/10 text-red-300 border border-red-500/20">
+                                  {flag}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -609,15 +781,208 @@ export function App() {
             </div>
           )}
 
+          {/* TAB 4: TRUST & VERIFICATION CENTER (MODULES 5, 6, 7) */}
+          {activeTab === 'trust' && (
+            <div className="space-y-6">
+              {/* Trust Dashboard Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-xl bg-[#111827] border border-gray-800">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-teal-400" /> Trust Decision & Wrong Cache Hit Center
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-1 max-w-xl">
+                    SafeCache X does not blindly trust vector similarity scores. The Multi-Dimensional Analyzer and Trust Decision Orchestrator (TDO) intercept false hits, date conflicts, and entity divergence.
+                  </p>
+                </div>
+
+                <button
+                  onClick={fetchTrustData}
+                  disabled={trustLoading}
+                  className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold flex items-center gap-2 transition self-start sm:self-center"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-teal-400 ${trustLoading ? 'animate-spin' : ''}`} />
+                  Refresh Telemetry
+                </button>
+              </div>
+
+              {/* KPI Metrics Row */}
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
+                  <p className="text-xs text-gray-400 font-medium">Evaluated Candidates</p>
+                  <p className="text-xl font-bold text-white mt-1">
+                    {trustMetrics?.total_candidates_evaluated ?? 0}
+                  </p>
+                  <p className="text-[10px] text-gray-500 mt-0.5">Top-k retrieval checks</p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
+                  <p className="text-xs text-emerald-400 font-medium">Valid Cache Hits (SERVE)</p>
+                  <p className="text-xl font-bold text-emerald-400 mt-1">
+                    {trustMetrics?.valid_cache_hits ?? 0}
+                  </p>
+                  <p className="text-[10px] text-gray-500 mt-0.5">Verified & admitted</p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#111827] border border-rose-900/40 bg-rose-950/10">
+                  <p className="text-xs text-rose-300 font-medium">Wrong Hits Intercepted</p>
+                  <p className="text-xl font-bold text-rose-400 mt-1">
+                    {trustMetrics?.wrong_cache_candidates_detected ?? 0}
+                  </p>
+                  <p className="text-[10px] text-rose-400/70 mt-0.5">Overridden by TDO</p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#111827] border border-purple-900/40 bg-purple-950/10">
+                  <p className="text-xs text-purple-300 font-medium">Quarantined Entries</p>
+                  <p className="text-xl font-bold text-purple-400 mt-1">
+                    {trustMetrics?.quarantined_entries ?? 0}
+                  </p>
+                  <p className="text-[10px] text-purple-400/70 mt-0.5">Isolated from reuse</p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#111827] border border-teal-900/40 bg-teal-950/10">
+                  <p className="text-xs text-teal-300 font-medium">Wrong Hit Detection Rate</p>
+                  <p className="text-xl font-bold text-teal-400 mt-1">
+                    {trustMetrics?.wrong_cache_detection_rate ?? 0}%
+                  </p>
+                  <div className="w-full bg-gray-800 h-1.5 rounded-full mt-2 overflow-hidden">
+                    <div
+                      className="bg-teal-500 h-full rounded-full transition-all"
+                      style={{ width: `${Math.min(100, trustMetrics?.wrong_cache_detection_rate || 0)}%` }}
+                    ></div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Verification & Audit Trail Section */}
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-teal-400" /> Verification & Rejection Audit Log
+                    </h4>
+                    <p className="text-xs text-gray-400 mt-0.5">
+                      Immutable record of all TDO candidate reviews, multi-dimensional consistency ratings, and overrides.
+                    </p>
+                  </div>
+
+                  {/* Filter Pills */}
+                  <div className="flex items-center gap-1.5 bg-gray-900 p-1 rounded-lg border border-gray-800 text-[11px]">
+                    {[
+                      { id: '', label: 'All' },
+                      { id: 'SERVE', label: 'SERVE' },
+                      { id: 'REGENERATE', label: 'REGENERATE' },
+                      { id: 'REVALIDATE', label: 'REVALIDATE' },
+                      { id: 'QUARANTINE', label: 'QUARANTINE' },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        onClick={() => setVerdictFilter(f.id)}
+                        className={`px-2.5 py-1 rounded font-medium transition ${
+                          verdictFilter === f.id
+                            ? 'bg-teal-500 text-white font-semibold'
+                            : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-gray-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-900/80 text-gray-400 text-[11px] uppercase tracking-wider border-b border-gray-800">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Timestamp</th>
+                        <th className="px-4 py-3 font-medium">Verdict</th>
+                        <th className="px-4 py-3 font-medium">Confidence</th>
+                        <th className="px-4 py-3 font-medium">Audit Details & Flags</th>
+                        <th className="px-4 py-3 font-medium">Target Entry</th>
+                        <th className="px-4 py-3 font-medium text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/60 font-mono text-gray-300">
+                      {trustLoading ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                            Loading verification logs...
+                          </td>
+                        </tr>
+                      ) : verificationLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                            No verification logs recorded yet. Submit queries in the AI Playground to generate live audit logs.
+                          </td>
+                        </tr>
+                      ) : (
+                        verificationLogs.map((log) => (
+                          <tr key={log.id} className="hover:bg-gray-800/30 transition">
+                            <td className="px-4 py-3 text-[11px] text-gray-400 font-sans whitespace-nowrap">
+                              {new Date(log.created_at).toLocaleTimeString()}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                log.verdict === 'SERVE'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                  : log.verdict === 'REVALIDATE'
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  : log.verdict === 'QUARANTINE'
+                                  ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                              }`}>
+                                {log.verdict}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-teal-400 font-semibold">
+                              {(log.confidence_score * 100).toFixed(1)}%
+                            </td>
+                            <td className="px-4 py-3 max-w-md font-sans text-xs">
+                              <p className="text-gray-200 line-clamp-2">{log.details}</p>
+                              {log.discrepancies?.flags && log.discrepancies.flags.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {log.discrepancies.flags.map((flag, idx) => (
+                                    <span key={idx} className="px-1.5 py-0.5 rounded text-[9px] bg-red-950/60 text-red-300 border border-red-800/40 font-mono">
+                                      {flag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-[11px] text-gray-400 truncate max-w-[120px]">
+                              {log.cache_entry_id ? log.cache_entry_id.slice(0, 10) + '...' : 'N/A'}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              {log.cache_entry_id && log.verdict !== 'QUARANTINE' ? (
+                                <button
+                                  onClick={() => handleQuarantine(log.cache_entry_id!)}
+                                  className="px-2 py-1 rounded bg-red-950/50 hover:bg-red-900/60 text-red-300 text-[10px] border border-red-800/40 transition"
+                                  title="Quarantine suspicious cache entry"
+                                >
+                                  Quarantine
+                                </button>
+                              ) : (
+                                <span className="text-[10px] text-gray-500">None</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Placeholders for upcoming phases */}
-          {activeTab !== 'overview' && activeTab !== 'playground' && activeTab !== 'cache' && (
+          {activeTab !== 'overview' && activeTab !== 'playground' && activeTab !== 'cache' && activeTab !== 'trust' && (
             <div className="p-8 rounded-xl bg-[#111827] border border-gray-800 text-center space-y-3">
               <div className="w-12 h-12 mx-auto rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
               <h3 className="text-base font-bold text-white capitalize">{activeTab} View</h3>
               <p className="text-xs text-gray-400 max-w-md mx-auto">
-                This component is scoped for Phase 3–Phase 6. The foundation backend API, Semantic Cache, and database schemas for this service are established and ready.
+                This component is scoped for Phase 4–Phase 6. The foundation backend API, Semantic Cache, and database schemas for this service are established and ready.
               </p>
             </div>
           )}

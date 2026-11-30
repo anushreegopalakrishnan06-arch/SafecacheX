@@ -63,3 +63,28 @@ export interface SystemHealth {
     weak: number;
   };
 }
+
+export interface TrustMetrics {
+  total_candidates_evaluated: number;
+  valid_cache_hits: number;
+  wrong_cache_candidates_detected: number;
+  quarantined_entries: number;
+  revalidated_candidates: number;
+  wrong_cache_detection_rate: number;
+  total_cache_entries: number;
+}
+
+export interface VerificationLogItem {
+  id: string;
+  request_id: string;
+  cache_entry_id: string | null;
+  verification_type: string;
+  verdict: TrustDecision;
+  confidence_score: number;
+  discrepancies: {
+    flags?: string[];
+    reason?: string;
+  } | null;
+  details: string;
+  created_at: string;
+}
