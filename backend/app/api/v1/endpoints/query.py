@@ -13,6 +13,7 @@ from app.schemas.query import (
     TraceMetadata,
     TrustDecision,
     RoutingMode,
+    MultiDimScore,
 )
 from app.services.gateway.rate_limiter import rate_limiter
 from app.services.gateway.auth_service import get_optional_user
@@ -20,6 +21,9 @@ from app.services.query.processor import query_processor
 from app.services.query.embedding import embedding_service
 from app.services.cache.cache_engine import cache_engine
 from app.services.security.privacy_gate import privacy_gate
+from app.services.trust.multi_dim_analyzer import multi_dimensional_analyzer
+from app.services.trust.tdo import tdo
+from app.services.trust.wrong_hit_detector import wrong_hit_detector
 
 router = APIRouter()
 
@@ -33,13 +37,16 @@ def submit_query(
 ):
     """
     Main SafeCache X Query Endpoint.
-    Execution Flow (Phase 2):
+    Execution Flow (Phase 3: Intelligent Trust & Wrong Cache Hit Detection):
     1. Gateway: Rate limiting and Request-ID assignment.
     2. Privacy & Security Gate: PII inspection and tenant boundary validation.
     3. Query Processor: Cleaning, normalization, intent and entity extraction.
     4. Embedding Service: High-performance normalized vector generation.
-    5. Semantic Cache Retrieval: Top-k vector retrieval and similarity scoring.
-    6. Persistence: Structured RequestLog audit recording.
+    5. Semantic Cache Retrieval: Top-k vector retrieval.
+    6. Multi-Dimensional Similarity Analysis: Evaluates intent, entities, numericals, context.
+    7. Trust Decision Orchestrator (TDO): Decides SERVE, REVALIDATE, REGENERATE, REJECT, QUARANTINE.
+    8. Wrong Cache Hit Interception: Records audit logs and overrides false hits.
+    9. Persistence: Structured RequestLog and VerificationLog recording.
     """
     start_time = time.perf_counter()
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
@@ -73,6 +80,10 @@ def submit_query(
     candidates = []
     top_candidate = None
     similarity_score = None
+    multi_dim_score: Optional[MultiDimScore] = None
+    tdo_decision: Optional[TrustDecision] = None
+    wrong_candidate_detected = False
+    rejection_reason = None
     cache_hit = False
 
     if not query_in.bypass_cache:
@@ -86,35 +97,76 @@ def submit_query(
         if candidates:
             top_candidate = candidates[0]
             similarity_score = top_candidate.similarity_score
-            # Check if top candidate meets similarity threshold
-            if top_candidate.candidate_tier in ["STRONG", "POTENTIAL"]:
-                cache_hit = True
-            elif top_candidate.candidate_tier == "WEAK":
-                cache_hit = False
 
-    # Response generation for Phase 2
-    if cache_hit and top_candidate:
-        answer_text = top_candidate.answer
-        source_label = "semantic_cache"
-        cache_engine.record_access(
-            db=db,
-            entry_id=top_candidate.entry_id,
-            request_id=request_id,
-            similarity_score=similarity_score or 0.0,
-            decision="CANDIDATE_RETRIEVED",
-        )
+            # Step 5: Multi-Dimensional Similarity Analysis (Module 5)
+            multi_dim_score = multi_dimensional_analyzer.analyze(processed, top_candidate)
+
+            # Step 6: Trust Decision Orchestrator (Module 6)
+            decision, reason, _ = tdo.evaluate(processed, top_candidate, multi_dim_score)
+            tdo_decision = decision
+            rejection_reason = reason
+
+            # Step 7: Wrong Cache Hit Detection (Module 7)
+            wrong_hit_detector.record_decision(
+                db=db,
+                request_id=request_id,
+                candidate=top_candidate,
+                decision=decision,
+                reason=reason,
+                multi_dim=multi_dim_score,
+            )
+
+            if decision == TrustDecision.SERVE:
+                cache_hit = True
+                answer_text = top_candidate.answer
+                source_label = "semantic_cache"
+                cache_engine.record_access(
+                    db=db,
+                    entry_id=top_candidate.entry_id,
+                    request_id=request_id,
+                    similarity_score=similarity_score or 0.0,
+                    decision="HIT_SERVED",
+                )
+            elif decision == TrustDecision.REGENERATE:
+                # Wrong Cache Hit Intercepted!
+                cache_hit = False
+                wrong_candidate_detected = True
+                source_label = "cache_rejected"
+                answer_text = (
+                    f"[Wrong Cache Hit Intercepted by TDO] Candidate entry {top_candidate.entry_id} "
+                    f"(raw similarity {similarity_score:.4f}) was REJECTED. "
+                    f"Reason: {reason}. Forwarding to Adaptive Model Router in Phase 4."
+                )
+            elif decision == TrustDecision.QUARANTINE:
+                cache_hit = False
+                wrong_candidate_detected = True
+                source_label = "cache_quarantined"
+                tdo.quarantine_entry(db, top_candidate.entry_id, reason)
+                answer_text = (
+                    f"[Security Alert: Cache Entry Quarantined] Entry {top_candidate.entry_id} "
+                    f"was isolated due to security/inconsistency flags: {reason}."
+                )
+            else:  # REVALIDATE or REJECT
+                cache_hit = False
+                source_label = "cache_revalidate"
+                answer_text = (
+                    f"[TDO Revalidation Required] Candidate requires secondary verification before reuse. "
+                    f"Reason: {reason}."
+                )
+        else:
+            source_label = "cache_miss"
+            answer_text = (
+                f"[Semantic Cache Miss] No candidate found. "
+                f"Intent: {processed.intent}, Entities: {processed.entities}. "
+                f"Forwarding to Adaptive Model Router in Phase 4."
+            )
     else:
-        source_label = "cache_miss"
-        answer_text = (
-            f"[Semantic Cache Miss] No sufficiently similar candidate found "
-            f"(Similarity: {similarity_score or 0.0:.4f}). "
-            f"Intent: {processed.intent}, Entities: {processed.entities}. "
-            f"Forwarding to Adaptive Model Router in Phase 4."
-        )
+        source_label = "cache_bypassed"
+        answer_text = "[Cache Bypassed] Explicit bypass requested. Forwarding to Adaptive Model Router in Phase 4."
 
     duration_ms = (time.perf_counter() - start_time) * 1000
 
-    # Step 5: Record Request Log in Database
+    # Step 8: Record Request Log in Database
     request_log = RequestLog(
         id=request_id,
         tenant_id=tenant.id,
@@ -130,7 +182,7 @@ def submit_query(
         cache_hit=cache_hit,
         cache_entry_id=top_candidate.entry_id if top_candidate else None,
         similarity_score=similarity_score,
-        tdo_decision="PENDING_PHASE_3_TDO" if top_candidate else None,
+        tdo_decision=tdo_decision.value if tdo_decision else None,
         selected_model="semantic_cache" if cache_hit else "model_router_pending",
         final_response=answer_text,
         latency_ms=duration_ms,
@@ -147,9 +199,10 @@ def submit_query(
         request_id=request_id,
         cache_hit=cache_hit,
         similarity_score=similarity_score,
-        multi_dim_analysis=None,
-        tdo_decision=None,
-        wrong_cache_candidate_detected=False,
+        multi_dim_analysis=multi_dim_score,
+        tdo_decision=tdo_decision,
+        wrong_cache_candidate_detected=wrong_candidate_detected,
+        rejection_reason=rejection_reason,
         selected_model="semantic_cache" if cache_hit else "model_router_pending",
         routing_category="cache" if cache_hit else "llm_pending",
         token_usage={
@@ -160,7 +213,7 @@ def submit_query(
         latency_ms=round(duration_ms, 2),
         estimated_cost=0.0001 if cache_hit else 0.002,
         estimated_saved_cost=0.0019 if cache_hit else 0.0,
-        cache_admission_status="CACHE_HIT" if cache_hit else "CACHE_MISS",
+        cache_admission_status="CACHE_HIT" if cache_hit else ("WRONG_HIT_REJECTED" if wrong_candidate_detected else "CACHE_MISS"),
         source_documents=[top_candidate.source_document_id] if (top_candidate and top_candidate.source_document_id) else [],
     )
 
