@@ -127,3 +127,49 @@ export interface DocumentResponse {
   created_at: string;
   updated_at: string;
 }
+
+export interface SecurityMetrics {
+  total_events: number;
+  critical_events: number;
+  high_events: number;
+  prompt_injections_blocked: number;
+  cache_poisoning_blocked: number;
+  threat_block_rate: number;
+}
+
+export interface SecurityEventItem {
+  id: string;
+  tenant_id?: string;
+  request_id?: string;
+  event_type: string;
+  severity: string;
+  detected_payload?: string;
+  action_taken: string;
+  details?: any;
+  created_at: string;
+}
+
+export interface CostAnalytics {
+  total_queries: number;
+  cache_hits: number;
+  cache_misses: number;
+  cache_hit_rate: number;
+  actual_operational_cost: number;
+  counterfactual_cost: number;
+  net_savings: number;
+  savings_percentage: number;
+  total_tokens_saved: number;
+  cost_breakdown: {
+    llm_generation_cost: number;
+    vector_embedding_cost: number;
+    chroma_retrieval_cost: number;
+    trust_verification_cost: number;
+  };
+}
+
+export interface EvictionResult {
+  policy: string;
+  evicted_count: number;
+  evicted_entry_ids: string[];
+  freed_memory_estimated_bytes: number;
+}
