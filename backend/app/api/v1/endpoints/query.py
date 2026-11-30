@@ -24,6 +24,11 @@ from app.services.security.privacy_gate import privacy_gate
 from app.services.trust.multi_dim_analyzer import multi_dimensional_analyzer
 from app.services.trust.tdo import tdo
 from app.services.trust.wrong_hit_detector import wrong_hit_detector
+from app.services.router.model_router import model_router
+from app.services.rag.knowledge_store import knowledge_store
+from app.services.llm.generator import llm_generator
+from app.services.llm.validator import answer_validator
+from app.services.cache.admission_engine import cache_admission_engine
 
 router = APIRouter()
 
@@ -132,41 +137,83 @@ def submit_query(
                 cache_hit = False
                 wrong_candidate_detected = True
                 source_label = "cache_rejected"
-                answer_text = (
-                    f"[Wrong Cache Hit Intercepted by TDO] Candidate entry {top_candidate.entry_id} "
-                    f"(raw similarity {similarity_score:.4f}) was REJECTED. "
-                    f"Reason: {reason}. Forwarding to Adaptive Model Router in Phase 4."
-                )
             elif decision == TrustDecision.QUARANTINE:
                 cache_hit = False
                 wrong_candidate_detected = True
                 source_label = "cache_quarantined"
                 tdo.quarantine_entry(db, top_candidate.entry_id, reason)
-                answer_text = (
-                    f"[Security Alert: Cache Entry Quarantined] Entry {top_candidate.entry_id} "
-                    f"was isolated due to security/inconsistency flags: {reason}."
-                )
             else:  # REVALIDATE or REJECT
                 cache_hit = False
                 source_label = "cache_revalidate"
-                answer_text = (
-                    f"[TDO Revalidation Required] Candidate requires secondary verification before reuse. "
-                    f"Reason: {reason}."
-                )
         else:
             source_label = "cache_miss"
-            answer_text = (
-                f"[Semantic Cache Miss] No candidate found. "
-                f"Intent: {processed.intent}, Entities: {processed.entities}. "
-                f"Forwarding to Adaptive Model Router in Phase 4."
-            )
     else:
         source_label = "cache_bypassed"
-        answer_text = "[Cache Bypassed] Explicit bypass requested. Forwarding to Adaptive Model Router in Phase 4."
+
+    # Step 8: Phase 4 AI Pipeline Execution (if Cache Miss, Regenerate, or Bypassed)
+    routing_info = None
+    grounding_info = None
+    admitted_status = "CACHE_HIT" if cache_hit else "SKIPPED"
+    context_chunks = []
+    exec_cost = 0.0001 if cache_hit else 0.0
+    input_tokens = len(query_in.query.split())
+    output_tokens = len(answer_text.split()) if cache_hit else 0
+
+    if not cache_hit:
+        # A. Adaptive Model Routing (Module 8)
+        routing_info = model_router.route_query(
+            db=db,
+            query=processed,
+            routing_mode=query_in.routing_mode.value,
+            forced_model=query_in.forced_model,
+        )
+
+        # B. RAG / Knowledge Retrieval (Module 9)
+        context_chunks = knowledge_store.retrieve_context(
+            query_embedding=embedding,
+            tenant_id=tenant.id,
+            top_k=3,
+        )
+
+        # C. Context-Grounded Answer Generation (Module 10)
+        fresh_answer, exec_metrics = llm_generator.generate(
+            db=db,
+            request_id=request_id,
+            query=query_in.query,
+            routing=routing_info,
+            context_chunks=context_chunks,
+            tenant_id=tenant.id,
+        )
+        answer_text = fresh_answer
+        input_tokens = exec_metrics["input_tokens"]
+        output_tokens = exec_metrics["output_tokens"]
+        exec_cost = exec_metrics["cost"]
+
+        # D. Source-Grounded Answer Validation (Module 11)
+        grounding_info = answer_validator.validate(
+            query=query_in.query,
+            answer=fresh_answer,
+            context_chunks=context_chunks,
+        )
+
+        # E. Cache Admission Engine (Module 12)
+        is_admitted, admitted_entry, admission_reason = cache_admission_engine.evaluate_and_admit(
+            db=db,
+            query=query_in.query,
+            answer=fresh_answer,
+            grounding=grounding_info,
+            context_chunks=context_chunks,
+            routing=routing_info,
+            tenant_id=tenant.id,
+            cost=exec_cost,
+        )
+        admitted_status = "ADMITTED" if is_admitted else "ADMISSION_REJECTED"
+        source_label = f"llm_regenerated ({routing_info.selected_model})" if wrong_candidate_detected else f"llm_fresh ({routing_info.selected_model})"
 
     duration_ms = (time.perf_counter() - start_time) * 1000
 
-    # Step 8: Record Request Log in Database
+    # Step 9: Record Request Log in Database
+    selected_model_name = "semantic_cache" if cache_hit else (routing_info.selected_model if routing_info else "model_router_fallback")
     request_log = RequestLog(
         id=request_id,
         tenant_id=tenant.id,
@@ -180,21 +227,26 @@ def submit_query(
             "pii_detected": processed.pii_detected,
         },
         cache_hit=cache_hit,
-        cache_entry_id=top_candidate.entry_id if top_candidate else None,
+        cache_entry_id=top_candidate.entry_id if (top_candidate and cache_hit) else None,
         similarity_score=similarity_score,
         tdo_decision=tdo_decision.value if tdo_decision else None,
-        selected_model="semantic_cache" if cache_hit else "model_router_pending",
+        selected_model=selected_model_name,
         final_response=answer_text,
         latency_ms=duration_ms,
-        input_tokens=len(query_in.query.split()),
-        output_tokens=len(answer_text.split()),
-        estimated_cost=0.0001 if cache_hit else 0.002,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        estimated_cost=exec_cost,
         status_code=200,
     )
     db.add(request_log)
     db.commit()
 
     # Build Trace Metadata
+    saved_cost = max(0.0, 0.005 - exec_cost) if cache_hit else 0.0
+    matched_docs = [c.document_title for c in context_chunks] if context_chunks else (
+        [top_candidate.source_document_id] if (top_candidate and top_candidate.source_document_id) else []
+    )
+
     trace = TraceMetadata(
         request_id=request_id,
         cache_hit=cache_hit,
@@ -203,18 +255,20 @@ def submit_query(
         tdo_decision=tdo_decision,
         wrong_cache_candidate_detected=wrong_candidate_detected,
         rejection_reason=rejection_reason,
-        selected_model="semantic_cache" if cache_hit else "model_router_pending",
-        routing_category="cache" if cache_hit else "llm_pending",
+        selected_model=selected_model_name,
+        routing_category="cache" if cache_hit else (routing_info.category.value if routing_info else "cheap"),
         token_usage={
-            "input_tokens": len(query_in.query.split()),
-            "output_tokens": len(answer_text.split()),
-            "total_tokens": len(query_in.query.split()) + len(answer_text.split()),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
         },
         latency_ms=round(duration_ms, 2),
-        estimated_cost=0.0001 if cache_hit else 0.002,
-        estimated_saved_cost=0.0019 if cache_hit else 0.0,
-        cache_admission_status="CACHE_HIT" if cache_hit else ("WRONG_HIT_REJECTED" if wrong_candidate_detected else "CACHE_MISS"),
-        source_documents=[top_candidate.source_document_id] if (top_candidate and top_candidate.source_document_id) else [],
+        estimated_cost=round(exec_cost, 6),
+        estimated_saved_cost=round(saved_cost, 6),
+        cache_admission_status=admitted_status,
+        grounding_verdict=grounding_info.verdict if grounding_info else ("GROUNDED_CACHE" if cache_hit else None),
+        grounding_score=grounding_info.grounding_score if grounding_info else (1.0 if cache_hit else None),
+        source_documents=matched_docs,
     )
 
     return QueryResponse(

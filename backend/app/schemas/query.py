@@ -54,6 +54,8 @@ class TraceMetadata(BaseModel):
     estimated_cost: float = 0.0
     estimated_saved_cost: float = 0.0
     cache_admission_status: Optional[str] = None  # ADMITTED, SKIPPED, DUPLICATE, QUARANTINED
+    grounding_verdict: Optional[str] = None
+    grounding_score: Optional[float] = None
     source_documents: List[str] = Field(default_factory=list)
 
 
