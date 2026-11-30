@@ -24,8 +24,22 @@ import {
   AlertOctagon,
   HelpCircle,
   Filter,
+  UploadCloud,
+  FileCheck,
+  Server,
+  BrainCircuit,
+  Sparkles,
+  BookOpen,
 } from 'lucide-react';
-import { QueryResponse, SystemHealth, TrustMetrics, VerificationLogItem } from './types';
+import {
+  QueryResponse,
+  SystemHealth,
+  TrustMetrics,
+  VerificationLogItem,
+  ModelInfo,
+  RoutingPreview,
+  DocumentResponse,
+} from './types';
 
 interface CacheEntryItem {
   id: string;
@@ -49,6 +63,8 @@ export function App() {
   const [queryInput, setQueryInput] = useState('What is the refund policy for annual enterprise subscriptions?');
   const [tenantInput, setTenantInput] = useState('acme-corp');
   const [bypassCache, setBypassCache] = useState(false);
+  const [routingMode, setRoutingMode] = useState<'auto' | 'manual'>('auto');
+  const [forcedModel, setForcedModel] = useState<string>('gemini-1.5-flash');
   const [loading, setLoading] = useState(false);
   const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -67,6 +83,23 @@ export function App() {
   const [trustLoading, setTrustLoading] = useState(false);
   const [verdictFilter, setVerdictFilter] = useState<string>('');
 
+  // Phase 4: Model Router state
+  const [modelsList, setModelsList] = useState<ModelInfo[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [previewQuery, setPreviewQuery] = useState('Compare and contrast PostgreSQL vs DynamoDB trade-offs.');
+  const [previewResult, setPreviewResult] = useState<RoutingPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Phase 4: Knowledge Base / RAG state
+  const [documents, setDocuments] = useState<DocumentResponse[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [showUploadDocModal, setShowUploadDocModal] = useState(false);
+  const [uploadFilename, setUploadFilename] = useState('company_handbook.txt');
+  const [uploadContent, setUploadContent] = useState('Enterprise Tier SLA: Customers receive 24/7 dedicated engineering support with a 15-minute response guarantee.');
+  const [knowledgeSearchQuery, setKnowledgeSearchQuery] = useState('');
+  const [knowledgeSearchResults, setKnowledgeSearchResults] = useState<any[]>([]);
+  const [searchKnowledgeLoading, setSearchKnowledgeLoading] = useState(false);
+
   useEffect(() => {
     fetchHealth();
     const interval = setInterval(fetchHealth, 10000);
@@ -78,6 +111,10 @@ export function App() {
       fetchCacheEntries();
     } else if (activeTab === 'trust') {
       fetchTrustData();
+    } else if (activeTab === 'models') {
+      fetchModels();
+    } else if (activeTab === 'knowledge') {
+      fetchDocuments();
     }
   }, [activeTab, verdictFilter]);
 
@@ -126,7 +163,8 @@ export function App() {
           query: queryInput,
           tenant_id: tenantInput,
           bypass_cache: bypassCache,
-          routing_mode: 'auto',
+          routing_mode: routingMode,
+          forced_model: routingMode === 'manual' ? forcedModel : undefined,
         }),
       });
 
@@ -228,6 +266,105 @@ export function App() {
     }
   };
 
+  // Phase 4: Model Router handlers
+  const fetchModels = async () => {
+    setModelsLoading(true);
+    try {
+      const res = await fetch('/api/v1/router/models');
+      if (res.ok) {
+        const data = await res.json();
+        setModelsList(data);
+      }
+    } catch (e) {
+      console.error('Failed to fetch model registry:', e);
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  const handlePreviewRoute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!previewQuery.trim()) return;
+
+    setPreviewLoading(true);
+    try {
+      const res = await fetch(`/api/v1/router/preview?query=${encodeURIComponent(previewQuery)}`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPreviewResult(data);
+      }
+    } catch (e) {
+      console.error('Routing preview failed:', e);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  // Phase 4: Knowledge Base / RAG handlers
+  const fetchDocuments = async () => {
+    setDocsLoading(true);
+    try {
+      const res = await fetch(`/api/v1/knowledge/documents?tenant_id=${tenantInput}`);
+      if (res.ok) {
+        const data = await res.json();
+        setDocuments(data);
+      }
+    } catch (e) {
+      console.error('Failed to load documents:', e);
+    } finally {
+      setDocsLoading(false);
+    }
+  };
+
+  const handleUploadDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!uploadContent.trim()) return;
+
+    try {
+      const formData = new FormData();
+      const blob = new Blob([uploadContent], { type: 'text/plain' });
+      formData.append('file', blob, uploadFilename);
+      formData.append('tenant_id', tenantInput);
+
+      const res = await fetch('/api/v1/knowledge/upload', {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (res.ok) {
+        setShowUploadDocModal(false);
+        setUploadFilename('new_document.txt');
+        setUploadContent('');
+        fetchDocuments();
+      }
+    } catch (e) {
+      console.error('Upload document failed:', e);
+    }
+  };
+
+  const handleSearchKnowledge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!knowledgeSearchQuery.trim()) return;
+
+    setSearchKnowledgeLoading(true);
+    try {
+      const res = await fetch(
+        `/api/v1/knowledge/search?query=${encodeURIComponent(knowledgeSearchQuery)}&tenant_id=${tenantInput}&top_k=3`,
+        { method: 'POST' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setKnowledgeSearchResults(data);
+      }
+    } catch (e) {
+      console.error('Knowledge search failed:', e);
+    } finally {
+      setSearchKnowledgeLoading(false);
+    }
+  };
+
   return (
     <div className="flex h-screen bg-[#0B0F17] text-gray-100 font-sans overflow-hidden">
       {/* Sidebar */}
@@ -286,7 +423,7 @@ export function App() {
               <Activity className="w-3.5 h-3.5 text-teal-400" /> Engine
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-              Phase 3 Active
+              Phase 4 Active
             </span>
           </div>
           <div className="text-gray-400 text-[10px] space-y-0.5">
@@ -420,7 +557,7 @@ export function App() {
                 </div>
 
                 <form onSubmit={handleRunQuery} className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                     <div className="md:col-span-2">
                       <label className="block text-xs font-medium text-gray-300 mb-1">User Query</label>
                       <input
@@ -441,7 +578,36 @@ export function App() {
                         className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-300 mb-1">Model Router Mode</label>
+                      <select
+                        value={routingMode}
+                        onChange={(e) => setRoutingMode(e.target.value as any)}
+                        className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                      >
+                        <option value="auto">Adaptive (Complexity Auto)</option>
+                        <option value="manual">Manual Override</option>
+                      </select>
+                    </div>
                   </div>
+
+                  {routingMode === 'manual' && (
+                    <div className="p-3 rounded-lg bg-gray-900/90 border border-gray-700/60 flex items-center justify-between text-xs">
+                      <span className="text-gray-300 flex items-center gap-1.5">
+                        <Cpu className="w-3.5 h-3.5 text-teal-400" /> Forced Execution Target:
+                      </span>
+                      <select
+                        value={forcedModel}
+                        onChange={(e) => setForcedModel(e.target.value)}
+                        className="bg-gray-800 border border-gray-600 rounded px-2.5 py-1 text-xs text-teal-300 focus:outline-none"
+                      >
+                        <option value="gemini-1.5-flash">Gemini 1.5 Flash (Cheap)</option>
+                        <option value="gemini-1.5-pro">Gemini 1.5 Pro (Powerful)</option>
+                        <option value="gemini-2.0-flash">Gemini 2.0 Flash (Fast)</option>
+                        <option value="local-fallback">Local Deterministic Engine (Offline)</option>
+                      </select>
+                    </div>
+                  )}
 
                   <div className="flex justify-between items-center pt-1">
                     <div className="text-[11px] text-gray-400">
@@ -618,6 +784,76 @@ export function App() {
                               {queryResult.trace.multi_dim_analysis.mismatch_flags.map((flag, idx) => (
                                 <span key={idx} className="px-2 py-0.5 rounded text-[10px] font-mono bg-red-500/10 text-red-300 border border-red-500/20">
                                   {flag}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Phase 4: Model Execution, RAG & Grounding Validation Card */}
+                    {!queryResult.trace.cache_hit && (
+                      <div className="p-4 rounded-lg bg-[#0d1627] border border-gray-800 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-800/80 pb-2">
+                          <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <BrainCircuit className="w-4 h-4 text-teal-400" />
+                            AI Execution, RAG Grounding & Cache Admission (Phase 4)
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/10 text-blue-300 border border-blue-500/30">
+                              Route: {queryResult.trace.routing_category} ({queryResult.trace.selected_model})
+                            </span>
+                            {queryResult.trace.grounding_verdict && (
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                queryResult.trace.grounding_verdict === 'FAITHFUL'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                  : queryResult.trace.grounding_verdict === 'OPEN_DOMAIN'
+                                  ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
+                                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                              }`}>
+                                Grounding: {queryResult.trace.grounding_verdict}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <p className="text-gray-400 text-[10px]">Grounding Score</p>
+                            <p className="text-teal-400 font-mono font-bold mt-0.5">
+                              {queryResult.trace.grounding_score != null ? `${(queryResult.trace.grounding_score * 100).toFixed(1)}%` : 'N/A'}
+                            </p>
+                          </div>
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <p className="text-gray-400 text-[10px]">Execution Latency</p>
+                            <p className="text-white font-mono font-bold mt-0.5">{queryResult.trace.latency_ms} ms</p>
+                          </div>
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <p className="text-gray-400 text-[10px]">Token Consumption</p>
+                            <p className="text-gray-200 font-mono font-bold mt-0.5">
+                              {queryResult.trace.token_usage.total_tokens} tokens
+                            </p>
+                          </div>
+                          <div className="p-2 rounded bg-gray-900/80 border border-gray-800/80">
+                            <p className="text-gray-400 text-[10px]">Admission Status</p>
+                            <p className={`font-mono font-bold mt-0.5 ${
+                              queryResult.trace.cache_admission_status === 'ADMITTED' ? 'text-emerald-400' : 'text-amber-400'
+                            }`}>
+                              {queryResult.trace.cache_admission_status || 'PENDING'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {queryResult.trace.source_documents && queryResult.trace.source_documents.length > 0 && (
+                          <div className="space-y-1 pt-1">
+                            <p className="text-[10px] text-gray-400 font-semibold flex items-center gap-1">
+                              <BookOpen className="w-3 h-3 text-teal-400" /> Matched RAG Source Documents:
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {queryResult.trace.source_documents.map((doc, idx) => (
+                                <span key={idx} className="px-2 py-0.5 rounded text-[10px] font-mono bg-teal-500/10 text-teal-300 border border-teal-500/20">
+                                  {doc}
                                 </span>
                               ))}
                             </div>
@@ -974,15 +1210,326 @@ export function App() {
             </div>
           )}
 
+          {/* TAB 5: ADAPTIVE MODEL ROUTER (MODULE 8) */}
+          {activeTab === 'models' && (
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-xl bg-[#111827] border border-gray-800">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Cpu className="w-4 h-4 text-teal-400" /> Adaptive Model Router & Registry
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-1 max-w-xl">
+                    SafeCache X eliminates unnecessary expensive LLM calls by dynamically classifying query complexity and routing to Cheap, Powerful, or Local models with automatic fallback.
+                  </p>
+                </div>
+
+                <button
+                  onClick={fetchModels}
+                  disabled={modelsLoading}
+                  className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold flex items-center gap-2 transition self-start sm:self-center"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-teal-400 ${modelsLoading ? 'animate-spin' : ''}`} />
+                  Refresh Registry
+                </button>
+              </div>
+
+              {/* Interactive Routing Simulator */}
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-teal-400" /> Live Routing Complexity Simulator
+                </h4>
+                <form onSubmit={handlePreviewRoute} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={previewQuery}
+                    onChange={(e) => setPreviewQuery(e.target.value)}
+                    placeholder="Enter any query to preview routing decision..."
+                    className="flex-1 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500 font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={previewLoading}
+                    className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2"
+                  >
+                    {previewLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />}
+                    Preview Route
+                  </button>
+                </form>
+
+                {previewResult && (
+                  <div className="p-4 rounded-lg bg-gray-900/90 border border-gray-800 space-y-3 font-mono text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-gray-400">Target Model:</span>
+                        <span className="font-bold text-teal-400 text-sm">{previewResult.selected_model}</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold ${
+                          previewResult.category === 'cheap'
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : previewResult.category === 'powerful'
+                            ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                            : 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
+                        }`}>
+                          {previewResult.category} LLM
+                        </span>
+                      </div>
+                      <span className="text-gray-400 text-[11px]">
+                        Complexity: <strong className="text-white">{(previewResult.complexity_score * 100).toFixed(0)}%</strong>
+                      </span>
+                    </div>
+
+                    <p className="text-gray-300 font-sans text-xs">
+                      <strong className="text-teal-300">Decision Rationale:</strong> {previewResult.reason}
+                    </p>
+
+                    <div className="flex items-center gap-2 text-[11px] text-gray-400 pt-1">
+                      <span>Fallback Chain:</span>
+                      {previewResult.fallback_models.map((f, i) => (
+                        <span key={i} className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 border border-gray-700">
+                          {f}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Model Registry Table */}
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                  <Server className="w-4 h-4 text-teal-400" /> Registered Model Catalog
+                </h4>
+                <div className="overflow-x-auto rounded-lg border border-gray-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-900/80 text-gray-400 text-[11px] uppercase tracking-wider border-b border-gray-800">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Model Name</th>
+                        <th className="px-4 py-3 font-medium">Tier</th>
+                        <th className="px-4 py-3 font-medium">Provider</th>
+                        <th className="px-4 py-3 font-medium">Cost / 1K Tokens</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium">Capabilities</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/60 font-mono text-gray-300">
+                      {modelsList.map((m) => (
+                        <tr key={m.model_name} className="hover:bg-gray-800/30 transition">
+                          <td className="px-4 py-3 font-bold text-white whitespace-nowrap">{m.model_name}</td>
+                          <td className="px-4 py-3 uppercase text-[10px] font-bold">
+                            <span className={
+                              m.category === 'cheap' ? 'text-emerald-400' : m.category === 'powerful' ? 'text-purple-400' : 'text-blue-400'
+                            }>
+                              {m.category}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-gray-400 capitalize">{m.provider}</td>
+                          <td className="px-4 py-3 text-[11px]">
+                            In: ${m.cost_per_1k_input_tokens} | Out: ${m.cost_per_1k_output_tokens}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                              ONLINE
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap gap-1">
+                              {m.capabilities.map((c, i) => (
+                                <span key={i} className="px-1.5 py-0.5 rounded text-[9px] bg-gray-800 text-gray-400 border border-gray-700 font-sans">
+                                  {c}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: KNOWLEDGE BASE / RAG (MODULE 9) */}
+          {activeTab === 'knowledge' && (
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-xl bg-[#111827] border border-gray-800">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-teal-400" /> RAG Knowledge Base & Grounding Repository
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-1 max-w-xl">
+                    Source documents are versioned, chunked, and embedded into ChromaDB. Generated answers are validated against these chunks before cache admission.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowUploadDocModal(true)}
+                    className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <UploadCloud className="w-3.5 h-3.5" /> Ingest Document
+                  </button>
+                  <button
+                    onClick={fetchDocuments}
+                    disabled={docsLoading}
+                    className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold flex items-center gap-2 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-teal-400 ${docsLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {/* Semantic Chunk Search Tool */}
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                  <Search className="w-4 h-4 text-teal-400" /> Test Semantic Context Retrieval
+                </h4>
+                <form onSubmit={handleSearchKnowledge} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={knowledgeSearchQuery}
+                    onChange={(e) => setKnowledgeSearchQuery(e.target.value)}
+                    placeholder="Search relevant chunks across indexed source documents..."
+                    className="flex-1 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500 font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={searchKnowledgeLoading}
+                    className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-teal-400 border border-gray-700 rounded-lg text-xs font-semibold transition flex items-center gap-2"
+                  >
+                    {searchKnowledgeLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                    Retrieve Context
+                  </button>
+                </form>
+
+                {knowledgeSearchResults.length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <p className="text-[11px] text-gray-400">Retrieved Chunks:</p>
+                    {knowledgeSearchResults.map((chunk, idx) => (
+                      <div key={idx} className="p-3 rounded-lg bg-gray-900/90 border border-gray-800 text-xs font-mono space-y-1">
+                        <div className="flex justify-between items-center text-[10px] text-gray-400 border-b border-gray-800 pb-1">
+                          <span className="text-teal-400 font-semibold">{chunk.document_title} (v{chunk.document_version})</span>
+                          <span>Relevance: <strong>{(chunk.similarity_score * 100).toFixed(1)}%</strong></span>
+                        </div>
+                        <p className="text-gray-300 font-sans text-xs pt-1">{chunk.content}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Documents Table */}
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                  <FileCheck className="w-4 h-4 text-teal-400" /> Source Document Registry
+                </h4>
+                <div className="overflow-x-auto rounded-lg border border-gray-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-900/80 text-gray-400 text-[11px] uppercase tracking-wider border-b border-gray-800">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Document Title</th>
+                        <th className="px-4 py-3 font-medium">Version</th>
+                        <th className="px-4 py-3 font-medium">Format</th>
+                        <th className="px-4 py-3 font-medium">Chunks</th>
+                        <th className="px-4 py-3 font-medium">SHA-256 Hash</th>
+                        <th className="px-4 py-3 font-medium">Last Updated</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/60 font-mono text-gray-300">
+                      {documents.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-gray-500 font-sans">
+                            No source documents uploaded yet. Click "Ingest Document" above to upload policy or reference files.
+                          </td>
+                        </tr>
+                      ) : (
+                        documents.map((doc) => (
+                          <tr key={doc.id} className="hover:bg-gray-800/30 transition">
+                            <td className="px-4 py-3 font-bold text-white">{doc.title}</td>
+                            <td className="px-4 py-3">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-500/20 text-teal-300 border border-teal-500/40">
+                                v{doc.current_version}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 uppercase text-gray-400">{doc.content_type}</td>
+                            <td className="px-4 py-3 text-teal-400 font-semibold">{doc.total_chunks} chunks</td>
+                            <td className="px-4 py-3 text-[11px] text-gray-400 truncate max-w-[120px]" title={doc.content_hash}>
+                              {doc.content_hash.slice(0, 12)}...
+                            </td>
+                            <td className="px-4 py-3 text-gray-400 font-sans text-[11px]">
+                              {new Date(doc.updated_at).toLocaleDateString()}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Upload Modal */}
+              {showUploadDocModal && (
+                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                  <div className="bg-[#111827] border border-gray-800 rounded-xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <UploadCloud className="w-4 h-4 text-teal-400" /> Ingest Knowledge Document
+                    </h4>
+                    <form onSubmit={handleUploadDocument} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-300 mb-1">Document Filename</label>
+                        <input
+                          type="text"
+                          required
+                          value={uploadFilename}
+                          onChange={(e) => setUploadFilename(e.target.value)}
+                          placeholder="e.g. enterprise_sla.txt"
+                          className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-300 mb-1">Document Text / Policy Content</label>
+                        <textarea
+                          required
+                          rows={6}
+                          value={uploadContent}
+                          onChange={(e) => setUploadContent(e.target.value)}
+                          placeholder="Paste document content, API documentation, or company policy here..."
+                          className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500 font-mono"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowUploadDocModal(false)}
+                          className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                        >
+                          Chunk & Index
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Placeholders for upcoming phases */}
-          {activeTab !== 'overview' && activeTab !== 'playground' && activeTab !== 'cache' && activeTab !== 'trust' && (
+          {activeTab !== 'overview' && activeTab !== 'playground' && activeTab !== 'cache' && activeTab !== 'trust' && activeTab !== 'models' && activeTab !== 'knowledge' && (
             <div className="p-8 rounded-xl bg-[#111827] border border-gray-800 text-center space-y-3">
               <div className="w-12 h-12 mx-auto rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
               <h3 className="text-base font-bold text-white capitalize">{activeTab} View</h3>
               <p className="text-xs text-gray-400 max-w-md mx-auto">
-                This component is scoped for Phase 4–Phase 6. The foundation backend API, Semantic Cache, and database schemas for this service are established and ready.
+                This component is scoped for Phase 5–Phase 6. The foundation backend API, Semantic Cache, and database schemas for this service are established and ready.
               </p>
             </div>
           )}

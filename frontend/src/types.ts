@@ -32,6 +32,8 @@ export interface TraceMetadata {
   estimated_cost: number;
   estimated_saved_cost: number;
   cache_admission_status?: string | null;
+  grounding_verdict?: string | null;
+  grounding_score?: number | null;
   source_documents: string[];
 }
 
@@ -87,4 +89,41 @@ export interface VerificationLogItem {
   } | null;
   details: string;
   created_at: string;
+}
+
+export interface ModelInfo {
+  id?: string;
+  model_name: string;
+  provider: string;
+  category: 'cheap' | 'powerful' | 'local';
+  cost_per_1k_input_tokens: number;
+  cost_per_1k_output_tokens: number;
+  max_tokens: number;
+  is_available: boolean;
+  is_active: boolean;
+  priority: number;
+  capabilities: string[];
+}
+
+export interface RoutingPreview {
+  selected_model: string;
+  category: 'cheap' | 'powerful' | 'local';
+  provider: string;
+  reason: string;
+  complexity_score: number;
+  estimated_cost: number;
+  fallback_models: string[];
+}
+
+export interface DocumentResponse {
+  id: string;
+  tenant_id: string;
+  title: string;
+  content_type: string;
+  current_version: number;
+  content_hash: string;
+  is_active: boolean;
+  total_chunks: number;
+  created_at: string;
+  updated_at: string;
 }
