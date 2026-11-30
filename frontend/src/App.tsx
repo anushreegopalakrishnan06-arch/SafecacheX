@@ -1,0 +1,630 @@
+import React, { useState, useEffect } from 'react';
+import {
+  ShieldCheck,
+  Zap,
+  Database,
+  Cpu,
+  FileText,
+  Lock,
+  DollarSign,
+  Settings,
+  LayoutDashboard,
+  PlayCircle,
+  Activity,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
+  Send,
+  Terminal,
+  Search,
+  PlusCircle,
+  Trash2,
+  ExternalLink,
+  Sliders,
+} from 'lucide-react';
+import { QueryResponse, SystemHealth } from './types';
+
+interface CacheEntryItem {
+  id: string;
+  tenant_id: string;
+  query: string;
+  answer: string;
+  trust_status: string;
+  trust_score: number;
+  access_count: number;
+  source_document_id?: string;
+  document_version: number;
+  created_at: string;
+  last_accessed_at: string;
+}
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<'overview' | 'playground' | 'cache' | 'trust' | 'models' | 'knowledge' | 'security' | 'cost' | 'settings'>('overview');
+  const [health, setHealth] = useState<SystemHealth | null>(null);
+
+  // Playground state
+  const [queryInput, setQueryInput] = useState('What is the refund policy for annual enterprise subscriptions?');
+  const [tenantInput, setTenantInput] = useState('acme-corp');
+  const [bypassCache, setBypassCache] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [queryResult, setQueryResult] = useState<QueryResponse | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Cache explorer state
+  const [cacheEntries, setCacheEntries] = useState<CacheEntryItem[]>([]);
+  const [cacheSearch, setCacheSearch] = useState('');
+  const [cacheLoading, setCacheLoading] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newEntryQuery, setNewEntryQuery] = useState('');
+  const [newEntryAnswer, setNewEntryAnswer] = useState('');
+
+  useEffect(() => {
+    fetchHealth();
+    const interval = setInterval(fetchHealth, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'cache') {
+      fetchCacheEntries();
+    }
+  }, [activeTab]);
+
+  const fetchHealth = async () => {
+    try {
+      const res = await fetch('/api/v1/health');
+      if (res.ok) {
+        const data = await res.json();
+        setHealth(data);
+      }
+    } catch {
+      // Backend might be restarting
+    }
+  };
+
+  const fetchCacheEntries = async () => {
+    setCacheLoading(true);
+    try {
+      const url = cacheSearch
+        ? `/api/v1/cache?search=${encodeURIComponent(cacheSearch)}`
+        : '/api/v1/cache';
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        setCacheEntries(data.items || []);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setCacheLoading(false);
+    }
+  };
+
+  const handleRunQuery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!queryInput.trim()) return;
+
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/v1/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: queryInput,
+          tenant_id: tenantInput,
+          bypass_cache: bypassCache,
+          routing_mode: 'auto',
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || 'Failed to execute query pipeline');
+      }
+
+      const data: QueryResponse = await res.json();
+      setQueryResult(data);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Error communicating with backend API');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAddCacheEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEntryQuery.trim() || !newEntryAnswer.trim()) return;
+
+    try {
+      const res = await fetch('/api/v1/cache', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: newEntryQuery,
+          answer: newEntryAnswer,
+          tenant_id: tenantInput,
+          trust_status: 'TRUSTED',
+          trust_score: 1.0,
+        }),
+      });
+
+      if (res.ok) {
+        setShowAddModal(false);
+        setNewEntryQuery('');
+        setNewEntryAnswer('');
+        fetchCacheEntries();
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleDeleteCacheEntry = async (id: string) => {
+    if (!confirm('Are you sure you want to invalidate and remove this cache entry?')) return;
+    try {
+      const res = await fetch(`/api/v1/cache/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        fetchCacheEntries();
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  return (
+    <div className="flex h-screen bg-[#0B0F17] text-gray-100 font-sans overflow-hidden">
+      {/* Sidebar */}
+      <aside className="w-64 bg-[#111827] border-r border-gray-800 flex flex-col justify-between shrink-0">
+        <div>
+          {/* Brand header */}
+          <div className="p-5 border-b border-gray-800 flex items-center space-x-3">
+            <div className="w-9 h-9 rounded-lg bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-400 font-bold shadow-lg shadow-teal-500/10">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-bold text-base tracking-wide text-white flex items-center gap-1.5">
+                SafeCache <span className="text-teal-400">X</span>
+              </h1>
+              <p className="text-[11px] text-gray-400">AI Trust Middleware</p>
+            </div>
+          </div>
+
+          {/* Navigation Items */}
+          <nav className="p-3 space-y-1">
+            {[
+              { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+              { id: 'playground', label: 'AI Playground', icon: PlayCircle },
+              { id: 'cache', label: 'Semantic Cache', icon: Database },
+              { id: 'trust', label: 'Trust & Verification', icon: ShieldCheck },
+              { id: 'models', label: 'Model Router', icon: Cpu },
+              { id: 'knowledge', label: 'Knowledge Base', icon: FileText },
+              { id: 'security', label: 'Security Center', icon: Lock },
+              { id: 'cost', label: 'Cost Analytics', icon: DollarSign },
+              { id: 'settings', label: 'System Settings', icon: Settings },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id as any)}
+                  className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all ${
+                    isActive
+                      ? 'bg-teal-500/15 text-teal-300 border border-teal-500/30 shadow-sm'
+                      : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800/60'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-teal-400' : 'text-gray-400'}`} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Runtime Environment Footer */}
+        <div className="p-4 border-t border-gray-800/80 bg-gray-900/40 text-[11px]">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-gray-400 flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-teal-400" /> Engine
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              Phase 2 Active
+            </span>
+          </div>
+          <div className="text-gray-400 text-[10px] space-y-0.5">
+            <p>Vector DB: <span className="text-gray-200">ChromaDB / Persistent</span></p>
+            <p>Threshold: <span className="text-teal-400">0.95 (Strong) / 0.85</span></p>
+            <p>Database: <span className="text-gray-200">{health?.database.engine || 'SQLite'}</span></p>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 flex flex-col overflow-y-auto">
+        {/* Top Header */}
+        <header className="h-14 border-b border-gray-800 bg-[#0F172A]/40 backdrop-blur px-6 flex items-center justify-between shrink-0">
+          <div className="flex items-center space-x-2 text-xs text-gray-400">
+            <span>SafeCache X</span>
+            <span>/</span>
+            <span className="text-gray-200 capitalize font-medium">{activeTab}</span>
+          </div>
+
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={fetchHealth}
+              className="px-2.5 py-1 text-xs text-gray-400 hover:text-gray-200 bg-gray-800/80 border border-gray-700 rounded-md flex items-center gap-1.5 transition"
+            >
+              <RefreshCw className="w-3 h-3" /> Refresh
+            </button>
+            <div className="flex items-center space-x-1.5 text-xs bg-teal-500/10 border border-teal-500/30 text-teal-300 px-3 py-1 rounded-full">
+              <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
+              <span>Semantic Caching Engine v1.1</span>
+            </div>
+          </div>
+        </header>
+
+        {/* Dynamic Page Views */}
+        <div className="p-6 max-w-7xl mx-auto w-full space-y-6">
+          {/* TAB 1: OVERVIEW */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              {/* Banner */}
+              <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl relative overflow-hidden">
+                <div className="relative z-10 max-w-3xl">
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-3">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Phase 2: Semantic Cache Engine Active
+                  </div>
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    Multi-Tier Vector Retrieval & Trust-Aware Semantic Caching
+                  </h2>
+                  <p className="mt-2 text-xs text-gray-400 leading-relaxed">
+                    Incoming queries are vectorized into 384-dimensional space and matched against ChromaDB vector candidates with configurable similarity tiers: Strong (0.95+), Potential (0.85-0.94), Weak (0.70-0.84), and Cache Miss (&lt;0.70).
+                  </p>
+                </div>
+              </div>
+
+              {/* Status Metric Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
+                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Semantic Cache</p>
+                  <p className="text-xl font-bold text-teal-400 mt-1">{cacheEntries.length} Stored Entries</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Persistent Vector Store</p>
+                </div>
+                <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
+                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Strong Hit Threshold</p>
+                  <p className="text-xl font-bold text-emerald-400 mt-1">0.95 – 1.00</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">High Confidence Candidates</p>
+                </div>
+                <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
+                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Potential Threshold</p>
+                  <p className="text-xl font-bold text-blue-400 mt-1">0.85 – 0.94</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Subject to Phase 3 Trust Verification</p>
+                </div>
+                <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
+                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Vector Backend</p>
+                  <p className="text-xl font-bold text-purple-400 mt-1">ChromaDB</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">HNSW Cosine Space</p>
+                </div>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <PlayCircle className="w-4 h-4 text-teal-400" /> Test Semantic Cache in Playground
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    Submit queries and observe real-time vector candidate matching, similarity score calculations, and cache hit/miss transitions.
+                  </p>
+                  <button
+                    onClick={() => setActiveTab('playground')}
+                    className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2"
+                  >
+                    Open AI Playground
+                  </button>
+                </div>
+
+                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Database className="w-4 h-4 text-blue-400" /> Explore Stored Cache Entries
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    Inspect stored query vectors, answers, tenant namespaces, document hashes, access counters, and invalidate entries.
+                  </p>
+                  <button
+                    onClick={() => setActiveTab('cache')}
+                    className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2 border border-gray-700"
+                  >
+                    Manage Semantic Cache
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: PLAYGROUND */}
+          {activeTab === 'playground' && (
+            <div className="space-y-6">
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <PlayCircle className="w-4 h-4 text-teal-400" /> Live Query Execution Trace & Semantic Cache Matching
+                  </h3>
+                  <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bypassCache}
+                      onChange={(e) => setBypassCache(e.target.checked)}
+                      className="rounded bg-gray-900 border-gray-700 text-teal-500 focus:ring-0"
+                    />
+                    <span>Bypass Semantic Cache</span>
+                  </label>
+                </div>
+
+                <form onSubmit={handleRunQuery} className="space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-gray-300 mb-1">User Query</label>
+                      <input
+                        type="text"
+                        value={queryInput}
+                        onChange={(e) => setQueryInput(e.target.value)}
+                        placeholder="Enter query to test semantic cache..."
+                        className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-300 mb-1">Tenant ID</label>
+                      <input
+                        type="text"
+                        value={tenantInput}
+                        onChange={(e) => setTenantInput(e.target.value)}
+                        placeholder="Tenant ID..."
+                        className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between items-center pt-1">
+                    <div className="text-[11px] text-gray-400">
+                      Try asking: <button type="button" onClick={() => setQueryInput('What is the refund policy for annual enterprise subscriptions?')} className="text-teal-400 hover:underline">"What is the refund policy for annual enterprise subscriptions?"</button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="px-5 py-2 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2 shadow-lg shadow-teal-500/10"
+                    >
+                      {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      Execute Request Pipeline
+                    </button>
+                  </div>
+                </form>
+
+                {errorMsg && (
+                  <div className="p-3 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" /> {errorMsg}
+                  </div>
+                )}
+
+                {queryResult && (
+                  <div className="mt-6 border-t border-gray-800 pt-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <span className={`px-2.5 py-1 rounded text-xs font-bold ${
+                          queryResult.trace.cache_hit
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        }`}>
+                          {queryResult.trace.cache_hit ? 'CACHE HIT' : 'CACHE MISS'}
+                        </span>
+                        {queryResult.trace.similarity_score != null && (
+                          <span className="text-xs font-mono text-gray-300">
+                            Similarity: <strong className="text-teal-400">{(queryResult.trace.similarity_score * 100).toFixed(2)}%</strong>
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono text-gray-400">Request: {queryResult.request_id}</span>
+                    </div>
+
+                    <div className="p-4 rounded-lg bg-gray-950/70 border border-gray-800 font-mono text-xs text-gray-300">
+                      <p className="text-teal-300 font-semibold mb-1">Delivered Response ({queryResult.source}):</p>
+                      <p className="whitespace-pre-wrap">{queryResult.answer}</p>
+                    </div>
+
+                    {/* Trace Metadata Grid */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="p-3 rounded-lg bg-gray-900 border border-gray-800">
+                        <p className="text-[10px] text-gray-400">Cache Result</p>
+                        <p className="text-xs font-bold text-teal-400 mt-1">{queryResult.trace.cache_admission_status}</p>
+                      </div>
+                      <div className="p-3 rounded-lg bg-gray-900 border border-gray-800">
+                        <p className="text-[10px] text-gray-400">Latency</p>
+                        <p className="text-xs font-bold text-white mt-1">{queryResult.trace.latency_ms} ms</p>
+                      </div>
+                      <div className="p-3 rounded-lg bg-gray-900 border border-gray-800">
+                        <p className="text-[10px] text-gray-400">Estimated Saved Cost</p>
+                        <p className="text-xs font-bold text-emerald-400 mt-1">${queryResult.trace.estimated_saved_cost.toFixed(4)}</p>
+                      </div>
+                      <div className="p-3 rounded-lg bg-gray-900 border border-gray-800">
+                        <p className="text-[10px] text-gray-400">Selected Route</p>
+                        <p className="text-xs font-bold text-blue-400 mt-1 capitalize">{queryResult.trace.selected_model}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: SEMANTIC CACHE EXPLORER */}
+          {activeTab === 'cache' && (
+            <div className="space-y-6">
+              <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Database className="w-4 h-4 text-teal-400" /> Semantic Cache Explorer
+                    </h3>
+                    <p className="text-xs text-gray-400 mt-0.5">
+                      Inspect stored vector embeddings, candidate answers, and metadata in ChromaDB.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setShowAddModal(true)}
+                      className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" /> Seed / Add Entry
+                    </button>
+                    <button
+                      onClick={fetchCacheEntries}
+                      className="p-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg border border-gray-700 transition"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search Bar */}
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
+                  <input
+                    type="text"
+                    value={cacheSearch}
+                    onChange={(e) => setCacheSearch(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && fetchCacheEntries()}
+                    placeholder="Search cache by query or answer keywords..."
+                    className="w-full bg-gray-900 border border-gray-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                  />
+                </div>
+
+                {/* Table of Entries */}
+                <div className="border border-gray-800 rounded-lg overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-900/80 text-gray-400 text-[11px] uppercase border-b border-gray-800 font-semibold">
+                      <tr>
+                        <th className="px-4 py-3">Query</th>
+                        <th className="px-4 py-3">Answer Preview</th>
+                        <th className="px-4 py-3">Trust</th>
+                        <th className="px-4 py-3">Hits</th>
+                        <th className="px-4 py-3">Tenant</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800 text-gray-300">
+                      {cacheLoading ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                            Loading semantic cache entries...
+                          </td>
+                        </tr>
+                      ) : cacheEntries.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                            No cache entries found. Use "Seed / Add Entry" above to add verified knowledge!
+                          </td>
+                        </tr>
+                      ) : (
+                        cacheEntries.map((entry) => (
+                          <tr key={entry.id} className="hover:bg-gray-800/40 transition">
+                            <td className="px-4 py-3 font-medium text-white max-w-xs truncate">{entry.query}</td>
+                            <td className="px-4 py-3 text-gray-400 max-w-sm truncate">{entry.answer}</td>
+                            <td className="px-4 py-3">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                {entry.trust_status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-gray-400">{entry.access_count}</td>
+                            <td className="px-4 py-3 text-gray-400 font-mono text-[11px]">{entry.tenant_id}</td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                onClick={() => handleDeleteCacheEntry(entry.id)}
+                                className="text-gray-400 hover:text-red-400 p-1 rounded transition"
+                                title="Invalidate Entry"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Add Cache Modal */}
+              {showAddModal && (
+                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                  <div className="bg-[#111827] border border-gray-800 rounded-xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <PlusCircle className="w-4 h-4 text-teal-400" /> Seed Verified Cache Entry
+                    </h4>
+                    <form onSubmit={handleAddCacheEntry} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-300 mb-1">Original Query</label>
+                        <input
+                          type="text"
+                          required
+                          value={newEntryQuery}
+                          onChange={(e) => setNewEntryQuery(e.target.value)}
+                          placeholder="e.g. What is the SLA guarantee?"
+                          className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-300 mb-1">Verified Answer</label>
+                        <textarea
+                          required
+                          rows={3}
+                          value={newEntryAnswer}
+                          onChange={(e) => setNewEntryAnswer(e.target.value)}
+                          placeholder="Enter verified correct answer..."
+                          className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddModal(false)}
+                          className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                        >
+                          Admit to Cache
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Placeholders for upcoming phases */}
+          {activeTab !== 'overview' && activeTab !== 'playground' && activeTab !== 'cache' && (
+            <div className="p-8 rounded-xl bg-[#111827] border border-gray-800 text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-full bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-bold text-white capitalize">{activeTab} View</h3>
+              <p className="text-xs text-gray-400 max-w-md mx-auto">
+                This component is scoped for Phase 3–Phase 6. The foundation backend API, Semantic Cache, and database schemas for this service are established and ready.
+              </p>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default App;
