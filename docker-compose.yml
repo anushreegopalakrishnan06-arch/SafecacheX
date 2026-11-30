@@ -1,0 +1,64 @@
+version: '3.8'
+
+# ==============================================================================
+# SafeCache X - Multi-Container Production Orchestration
+# Services:
+#   1. backend: FastAPI ASGI API Gateway, Semantic Cache, TDO & Routing Engine
+#   2. frontend: React 18, Vite & Tailwind CSS Dashboard served via Nginx
+# ==============================================================================
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: safecache-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - PROJECT_NAME=SafeCache X
+      - ENVIRONMENT=production
+      - DEBUG=False
+      - SECRET_KEY=${SECRET_KEY:-safecache_enterprise_production_secret_key_384bit}
+      - DATABASE_URL=sqlite:////app/data/safecache.db
+      - CHROMA_PERSIST_DIRECTORY=/app/data/chroma
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - SIMILARITY_STRONG_THRESHOLD=0.95
+      - SIMILARITY_POTENTIAL_THRESHOLD=0.85
+      - SIMILARITY_WEAK_THRESHOLD=0.70
+      - TRUST_SERVE_THRESHOLD=0.85
+      - TRUST_REVALIDATE_THRESHOLD=0.65
+      - BACKEND_CORS_ORIGINS=["*"]
+    volumes:
+      - safecache_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - safecache_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: safecache-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - safecache_net
+
+volumes:
+  safecache_data:
+    driver: local
+
+networks:
+  safecache_net:
+    driver: bridge
