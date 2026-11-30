@@ -36,39 +36,48 @@ class CacheSecurityEngine:
 
     def inspect_query(
         self,
-        db: Session,
-        query: str,
+        db: Optional[Session] = None,
+        query: Optional[str] = None,
         tenant_id: str = "default-tenant",
         request_id: Optional[str] = None,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Scans an incoming query for prompt injections or poisoning attempts.
+        Supports inspect_query(db, query), inspect_query(db=db, query=query), and inspect_query(query).
         Returns: (is_safe, threat_type_or_none, severity_or_none)
         """
+        if isinstance(db, str):
+            actual_query = db
+            actual_db = None
+        else:
+            actual_db = db
+            actual_query = query or ""
+
         for pattern, event_type, severity in self.INJECTION_PATTERNS:
-            match = re.search(pattern, query, re.IGNORECASE)
+            match = re.search(pattern, actual_query, re.IGNORECASE)
             if match:
                 matched_snippet = match.group(0)
                 logger.warning(
                     f"Security Alert! Detected {event_type} ({severity}) in request {request_id}: '{matched_snippet}'"
                 )
 
-                # Record incident in security_events
-                event = SecurityEvent(
-                    id=str(uuid.uuid4()),
-                    tenant_id=tenant_id,
-                    request_id=request_id,
-                    event_type=event_type,
-                    severity=severity,
-                    detected_payload=matched_snippet,
-                    action_taken="BLOCKED",
-                    details={
-                        "pattern": pattern,
-                        "query_snippet": query[:120],
-                    },
-                )
-                db.add(event)
-                db.commit()
+                # Record incident in security_events if DB is provided
+                if actual_db:
+                    event = SecurityEvent(
+                        id=str(uuid.uuid4()),
+                        tenant_id=tenant_id,
+                        request_id=request_id,
+                        event_type=event_type,
+                        severity=severity,
+                        detected_payload=matched_snippet,
+                        action_taken="BLOCKED",
+                        details={
+                            "pattern": pattern,
+                            "query_snippet": actual_query[:120],
+                        },
+                    )
+                    actual_db.add(event)
+                    actual_db.commit()
 
                 return False, event_type, severity
 

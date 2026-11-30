@@ -11,6 +11,9 @@ from app.api.v1.endpoints import (
     freshness,
     async_verify,
     cost,
+    analytics,
+    benchmark,
+    settings,
 )
 
 api_router = APIRouter()
@@ -25,4 +28,7 @@ api_router.include_router(security.router, prefix="/security", tags=["Security C
 api_router.include_router(freshness.router, prefix="/freshness", tags=["Knowledge Freshness"])
 api_router.include_router(async_verify.router, prefix="/async-verify", tags=["Async Verification"])
 api_router.include_router(cost.router, prefix="/cost", tags=["Cost & Eviction Management"])
+api_router.include_router(analytics.router, prefix="/analytics", tags=["Monitoring & Analytics"])
+api_router.include_router(benchmark.router, prefix="/benchmark", tags=["3-Way Benchmark Runner"])
+api_router.include_router(settings.router, prefix="/settings", tags=["System Settings & Configuration"])
 api_router.include_router(query.router, tags=["Query Pipeline"])

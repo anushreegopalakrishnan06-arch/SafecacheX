@@ -113,5 +113,7 @@ class EmbeddingService:
         # Clamp to [-1.0, 1.0] to prevent floating point inaccuracy
         return max(-1.0, min(1.0, similarity))
 
+    compute_similarity = cosine_similarity
+
 
 embedding_service = EmbeddingService()
