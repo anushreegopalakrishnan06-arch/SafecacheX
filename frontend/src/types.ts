@@ -173,3 +173,76 @@ export interface EvictionResult {
   evicted_entry_ids: string[];
   freed_memory_estimated_bytes: number;
 }
+
+export interface SystemMetrics {
+  total_requests: number;
+  cache_hits: number;
+  cache_misses: number;
+  hit_rate_pct: number;
+  avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  wrong_hits_detected: number;
+  wrong_hit_rate_pct: number;
+  outdated_entries_detected: number;
+  security_threats_blocked: number;
+  total_tokens_saved: number;
+  total_cost_saved_usd: number;
+  model_routing_distribution: Record<string, number>;
+  decision_distribution: Record<string, number>;
+  hourly_traffic: Array<{ hour: string; requests: number; cache_hits: number }>;
+}
+
+export interface SystemBenchmarkResult {
+  system_name: string;
+  total_queries: number;
+  cache_hits: number;
+  cache_misses: number;
+  wrong_answers_served: number;
+  incorrect_answer_rate_pct: number;
+  security_violations_permitted: number;
+  average_latency_ms: number;
+  total_cost_usd: number;
+  cost_reduction_pct: number;
+  accuracy_pct: number;
+}
+
+export interface BenchmarkReport {
+  benchmark_id: string;
+  timestamp: string;
+  dataset_size: number;
+  comparison: SystemBenchmarkResult[];
+  item_results: Array<{
+    test_id: string;
+    category: string;
+    query: string;
+    similarity_score: number;
+    pure_cache_action: string;
+    pure_cache_outcome: string;
+    safecache_action: string;
+    safecache_outcome: string;
+  }>;
+  executive_summary: string;
+}
+
+export interface SystemSettings {
+  strong_threshold: number;
+  potential_threshold: number;
+  weak_threshold: number;
+  semantic_weight: number;
+  intent_weight: number;
+  entity_weight: number;
+  attribute_weight: number;
+  freshness_weight: number;
+  numerical_weight: number;
+  default_cheap_model: string;
+  default_powerful_model: string;
+  default_local_model: string;
+  complexity_threshold: number;
+  pii_masking_enabled: boolean;
+  prompt_injection_detection_enabled: boolean;
+  quarantine_unverified_entries: boolean;
+  default_eviction_strategy: string;
+  max_cache_entries: number;
+  default_ttl_hours: number;
+}
