@@ -824,25 +824,21 @@ export function App() {
           </nav>
         </div>
 
-        {/* Runtime Environment Footer */}
+        {/* System Health Footer */}
         <div className="p-4 border-t border-gray-800/80 bg-gray-900/40 text-[11px]">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between mb-1.5">
             <span className="text-gray-400 flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-teal-400" /> Runtime Status
+              <Activity className="w-3.5 h-3.5 text-teal-400" /> Service Status
             </span>
             <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
               health?.status === 'healthy'
                 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                 : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
             }`}>
-              {health?.status === 'healthy' ? 'Live Connected' : (health?.status || 'Connecting...')}
+              {health?.status === 'healthy' ? 'Operational' : (health?.status || 'Connecting...')}
             </span>
           </div>
-          <div className="text-gray-400 text-[10px] space-y-0.5">
-            <p>Vector DB: <span className="text-gray-200">ChromaDB ({systemMetrics?.total_cache_entries ?? health?.live_counts?.cache_entries ?? 0} vecs)</span></p>
-            <p>Thresholds: <span className="text-teal-400">{(systemSettings?.strong_threshold ?? health?.thresholds?.strong ?? 0.95).toFixed(2)} / {(systemSettings?.potential_threshold ?? health?.thresholds?.potential ?? 0.85).toFixed(2)}</span></p>
-            <p>Database: <span className="text-gray-200 uppercase">{health?.database.engine || 'SQLite'}</span> | LLM: <span className={health?.gemini_configured ? 'text-emerald-400' : 'text-amber-400'}>{health?.gemini_configured ? 'Gemini Live' : 'Local'}</span></p>
-          </div>
+          <p className="text-[10px] text-gray-500">Trust & Cost Middleware Active</p>
         </div>
       </aside>
 
@@ -881,7 +877,7 @@ export function App() {
             </button>
             <div className="flex items-center space-x-1.5 text-xs bg-teal-500/10 border border-teal-500/30 text-teal-300 px-3 py-1 rounded-full">
               <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
-              <span>{health?.phase || 'Production Runtime'}</span>
+              <span>SafeCache X Engine</span>
             </div>
           </div>
         </header>
@@ -891,17 +887,17 @@ export function App() {
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
-              {/* Live Runtime Status Banner */}
+              {/* Banner */}
               <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="relative z-10 max-w-3xl">
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-3">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> {health?.phase || 'SafeCache X Live Middleware'} · Scope: {tenantScope === 'all' ? 'All Tenants' : tenantInput}
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Trust & Cost Optimization Middleware · Scope: {tenantScope === 'all' ? 'All Tenants' : tenantInput}
                   </div>
                   <h2 className="text-xl font-bold text-white tracking-tight">
                     Trust-Aware, Cost-Optimized Semantic Caching Engine
                   </h2>
                   <p className="mt-2 text-xs text-gray-400 leading-relaxed">
-                    Every query flows live through the Security Gate, 8-Dimensional Analyzer, Trust Decision Orchestrator (TDO), and Adaptive Model Router — storing verified answers in persistent ChromaDB and SQLite.
+                    Every query is evaluated for security, semantic intent, numerical consistency, and grounding before serving verified cached responses or routing to an optimal AI model.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -956,22 +952,22 @@ export function App() {
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
                   <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Semantic Cache</p>
                   <p className="text-xl font-bold text-teal-400 mt-1">{systemMetrics?.total_cache_entries ?? cacheEntries.length} Stored Entries</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">Active Indexed Vectors</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Verified Cache Pool</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
                   <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Strong Hit Threshold</p>
                   <p className="text-xl font-bold text-emerald-400 mt-1">{(systemSettings?.strong_threshold ?? health?.thresholds?.strong ?? 0.95).toFixed(2)} – 1.00</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">Live Runtime Cutoff</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Live Confidence Cutoff</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
                   <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Potential Threshold</p>
                   <p className="text-xl font-bold text-blue-400 mt-1">{(systemSettings?.potential_threshold ?? health?.thresholds?.potential ?? 0.85).toFixed(2)} – {((systemSettings?.strong_threshold ?? 0.95) - 0.01).toFixed(2)}</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">Subject to TDO Verification</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Subject to Trust Verification</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
-                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">RAG Knowledge Store</p>
-                  <p className="text-xl font-bold text-purple-400 mt-1">{systemMetrics?.total_documents ?? health?.live_counts?.source_documents ?? 0} Documents</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">{health?.live_counts?.registered_models ?? modelsList.length} Active Models Registered</p>
+                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Model Catalog</p>
+                  <p className="text-xl font-bold text-purple-400 mt-1">{health?.live_counts?.registered_models ?? modelsList.length} Active Models</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Adaptive Routing Pool</p>
                 </div>
               </div>
 
@@ -1398,7 +1394,7 @@ export function App() {
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-800/80 pb-2">
                           <span className="text-xs font-bold text-white flex items-center gap-1.5">
                             <BrainCircuit className="w-4 h-4 text-teal-400" />
-                            AI Execution, RAG Grounding & Cache Admission (Phase 4)
+                            AI Execution, Grounding & Cache Admission
                           </span>
                           <div className="flex items-center gap-2">
                             <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/10 text-blue-300 border border-blue-500/30">
@@ -1477,7 +1473,7 @@ export function App() {
                       <Database className="w-4 h-4 text-teal-400" /> Semantic Cache Explorer
                     </h3>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      Inspect stored vector embeddings, candidate answers, and metadata in ChromaDB.
+                      Inspect cached queries, verified responses, trust scores, and hit counts.
                     </p>
                   </div>
 
@@ -1981,7 +1977,7 @@ export function App() {
                           required
                           value={newModelName}
                           onChange={(e) => setNewModelName(e.target.value)}
-                          placeholder="e.g. gemini-2.5-flash"
+                          placeholder="e.g. fast-tier-v2"
                           className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500 font-mono"
                         />
                       </div>
@@ -2062,7 +2058,7 @@ export function App() {
                     <FileText className="w-4 h-4 text-teal-400" /> RAG Knowledge Base & Grounding Repository
                   </h3>
                   <p className="text-xs text-gray-400 mt-1 max-w-xl">
-                    Source documents are versioned, chunked, and embedded into ChromaDB. Generated answers are validated against these chunks before cache admission.
+                    Manage reference policies and knowledge materials to keep AI responses grounded and verifiable before cache admission.
                   </p>
                 </div>
 
@@ -2533,7 +2529,7 @@ export function App() {
                     </p>
                   </div>
                   <div className="p-3 rounded-lg bg-gray-900 border border-gray-800">
-                    <p className="text-[10px] text-gray-400 font-sans">ChromaDB Retrieval</p>
+                    <p className="text-[10px] text-gray-400 font-sans">Semantic Retrieval</p>
                     <p className="text-white font-bold mt-1">
                       ${costAnalytics?.cost_breakdown?.chroma_retrieval_cost.toFixed(5) ?? '0.00000'}
                     </p>
@@ -2648,7 +2644,7 @@ export function App() {
               <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-2">
-                    <TrendingUp className="w-3.5 h-3.5" /> Module 17: Live 3-Way Empirical Benchmark Runner
+                    <TrendingUp className="w-3.5 h-3.5" /> Empirical 3-Way Architecture Benchmark
                   </div>
                   <h2 className="text-xl font-bold text-white tracking-tight">
                     No-Cache vs. Pure Semantic Cache vs. SafeCache X
@@ -2912,7 +2908,7 @@ export function App() {
               <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl flex items-center justify-between">
                 <div>
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-2">
-                    <Settings className="w-3.5 h-3.5" /> Module 18: System Settings & Runtime Configuration
+                    <Settings className="w-3.5 h-3.5" /> System Settings & Configuration
                   </div>
                   <h2 className="text-xl font-bold text-white tracking-tight">
                     Dynamic Thresholds, Trust Weights & Engine Parameters
@@ -2956,7 +2952,7 @@ export function App() {
                       <Sliders className="w-4 h-4 text-teal-400" /> Vector Similarity Candidate Thresholds
                     </h3>
                     <p className="text-xs text-gray-400">
-                      Controls which ChromaDB nearest-neighbor cosine similarity candidates qualify for evaluation tiers.
+                      Controls minimum semantic similarity scores required for candidate cache evaluation.
                     </p>
 
                     <div className="space-y-4 pt-2">

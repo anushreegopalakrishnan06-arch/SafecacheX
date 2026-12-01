@@ -244,7 +244,7 @@ export const ExpenseBreakdownPieChart: React.FC<{ cost: CostAnalytics | null }> 
   const raw = [
     { name: 'LLM Generation', value: b?.llm_generation_cost ?? 0, color: '#8B5CF6' },
     { name: 'Vector Embeddings', value: b?.vector_embedding_cost ?? 0, color: '#14B8A6' },
-    { name: 'ChromaDB Retrieval', value: b?.chroma_retrieval_cost ?? 0, color: '#3B82F6' },
+    { name: 'Semantic Retrieval', value: b?.chroma_retrieval_cost ?? 0, color: '#3B82F6' },
     { name: 'Trust Verification', value: b?.trust_verification_cost ?? 0, color: '#F59E0B' },
   ];
   const nonZero = raw.filter((r) => r.value > 0);
