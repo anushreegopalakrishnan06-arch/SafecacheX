@@ -13,6 +13,7 @@ from app.services.gateway.workspace_auth import get_or_create_credential, rotate
 from app.api.v1.endpoints.query import submit_query
 
 router = APIRouter()
+admin_router = APIRouter()
 
 
 class CredentialUpdateRequest(BaseModel):
@@ -33,13 +34,13 @@ def _serialize_credential(cred: WorkspaceCredential) -> Dict[str, Any]:
     }
 
 
-@router.get("/connect/credentials/{tenant_id}", summary="Get or initialize workspace API & widget credentials")
+@admin_router.get("/connect/credentials/{tenant_id}", summary="Get or initialize workspace API & widget credentials")
 def get_workspace_credentials(tenant_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     cred = get_or_create_credential(db, tenant_id)
     return _serialize_credential(cred)
 
 
-@router.put("/connect/credentials/{tenant_id}", summary="Update workspace API key enforcement & allowed domains")
+@admin_router.put("/connect/credentials/{tenant_id}", summary="Update workspace API key enforcement & allowed domains")
 def update_workspace_credentials(
     tenant_id: str,
     payload: CredentialUpdateRequest,
@@ -57,7 +58,7 @@ def update_workspace_credentials(
     return _serialize_credential(cred)
 
 
-@router.post("/connect/credentials/{tenant_id}/rotate", summary="Rotate secret API key and/or public widget key")
+@admin_router.post("/connect/credentials/{tenant_id}/rotate", summary="Rotate secret API key and/or public widget key")
 def rotate_workspace_credentials(
     tenant_id: str,
     rotate_secret: bool = Query(True),

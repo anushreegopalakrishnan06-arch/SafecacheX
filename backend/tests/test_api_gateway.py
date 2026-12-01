@@ -176,3 +176,88 @@ def test_workspace_api_key_and_origin_enforcement(client):
         json={"query": "Hi", "tenant_id": "test-sec-a"},
     )
     assert old_key_req.status_code == 401
+
+
+def test_admin_auth_lockdown_and_setup(client, monkeypatch):
+    import io
+    from app.core.config import settings
+    from app.models.entities import User
+
+    monkeypatch.setattr(settings, "REQUIRE_ADMIN_AUTH", True)
+
+    # Clear any existing admin accounts in test DB so setup runs cleanly
+    db = SessionLocal()
+    try:
+        db.query(User).filter(User.role == "admin").delete()
+        db.commit()
+    finally:
+        db.close()
+
+    # 1. Public status reports auth required & no admin yet
+    st1 = client.get("/api/v1/auth/status").json()
+    assert st1["admin_auth_required"] is True
+    assert st1["has_admin"] is False
+
+    # 2. Public registration cannot self-escalate to admin
+    member_res = client.post(
+        "/api/v1/auth/register",
+        json={"email": "attacker@safecache.io", "password": "Password123!", "role": "admin"},
+    )
+    assert member_res.status_code == 200
+    assert member_res.json()["user"]["role"] == "member"
+    member_token = member_res.json()["access_token"]
+
+    # 3. Setup creates first admin once, then blocks a second setup call
+    setup_res = client.post(
+        "/api/v1/auth/setup",
+        json={"email": "root_admin@safecache.io", "password": "StrongAdminPassword123!"},
+    )
+    assert setup_res.status_code == 200
+    assert setup_res.json()["user"]["role"] == "admin"
+    admin_token = setup_res.json()["access_token"]
+
+    second_setup = client.post(
+        "/api/v1/auth/setup",
+        json={"email": "rogue_admin@safecache.io", "password": "AnotherPassword123!"},
+    )
+    assert second_setup.status_code == 403
+
+    # 4. Anonymous access to sensitive admin routes is blocked (401)
+    for path in (
+        "/api/v1/settings",
+        "/api/v1/connect/credentials/hospital",
+        "/api/v1/cache",
+        "/api/v1/tenants",
+        "/api/v1/trust/metrics",
+        "/api/v1/knowledge/documents",
+    ):
+        assert client.get(path).status_code == 401
+
+    anon_upload = client.post(
+        "/api/v1/knowledge/upload",
+        data={"tenant_id": "hospital"},
+        files={"file": ("hack.txt", io.BytesIO(b"poison"), "text/plain")},
+    )
+    assert anon_upload.status_code == 401
+
+    # 5. Member JWT cannot access admin routes (403)
+    assert (
+        client.get("/api/v1/settings", headers={"Authorization": f"Bearer {member_token}"}).status_code
+        == 403
+    )
+
+    # 6. Admin JWT grants full dashboard access (200)
+    admin_hdr = {"Authorization": f"Bearer {admin_token}"}
+    assert client.get("/api/v1/settings", headers=admin_hdr).status_code == 200
+    creds = client.get("/api/v1/connect/credentials/test-admin-ws", headers=admin_hdr)
+    assert creds.status_code == 200
+    secret_key = creds.json()["api_key"]
+
+    # 7. Workspace Secret X-API-Key authorizes CI document upload cleanly without admin JWT
+    ci_upload = client.post(
+        "/api/v1/knowledge/upload",
+        headers={"X-API-Key": secret_key},
+        data={"tenant_id": "test-admin-ws"},
+        files={"file": ("policy.txt", io.BytesIO(b"CI uploaded policy details."), "text/plain")},
+    )
+    assert ci_upload.status_code == 200

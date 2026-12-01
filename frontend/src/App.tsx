@@ -41,6 +41,7 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  LogOut,
 } from 'lucide-react';
 import {
   QueryResponse,
@@ -85,7 +86,12 @@ interface CacheEntryItem {
   last_accessed_at: string;
 }
 
-export function App() {
+interface AppProps {
+  adminEmail?: string | null;
+  onLogout?: () => void;
+}
+
+export function App({ adminEmail, onLogout }: AppProps = {}) {
   const [activeTab, setActiveTab] = useState<'overview' | 'playground' | 'cache' | 'trust' | 'models' | 'knowledge' | 'security' | 'cost' | 'benchmark' | 'connect' | 'settings'>('overview');
   const [health, setHealth] = useState<SystemHealth | null>(null);
 
@@ -1097,6 +1103,18 @@ export function App() {
               <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
               <span>SafeCache X Engine</span>
             </div>
+            {adminEmail && onLogout && (
+              <div className="flex items-center gap-2 pl-2 border-l border-gray-800">
+                <span className="hidden xl:inline text-[11px] text-gray-400">{adminEmail}</span>
+                <button
+                  onClick={onLogout}
+                  className="px-2.5 py-1 text-xs text-rose-300 hover:text-rose-200 bg-rose-950/30 hover:bg-rose-900/40 border border-rose-800/40 rounded-md flex items-center gap-1.5 transition"
+                  title="Sign out of Admin Console"
+                >
+                  <LogOut className="w-3 h-3" /> Sign Out
+                </button>
+              </div>
+            )}
           </div>
         </header>
 

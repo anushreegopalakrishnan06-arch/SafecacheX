@@ -12,6 +12,7 @@ if _BACKEND_DIR not in sys.path:
 _TEST_TMP_DIR = tempfile.mkdtemp(prefix="safecache_pytest_")
 os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(_TEST_TMP_DIR, 'test_safecache.db').replace(os.sep, '/')}"
 os.environ["CHROMA_PERSIST_DIR"] = os.path.join(_TEST_TMP_DIR, "test_chroma_db")
+os.environ["REQUIRE_ADMIN_AUTH"] = "false"
 
 
 @pytest.fixture(scope="session", autouse=True)

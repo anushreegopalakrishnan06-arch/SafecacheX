@@ -6,7 +6,7 @@ from app.core.database import get_db
 from app.schemas.rag import DocumentResponse, ChunkRetrievalResult
 from app.services.rag.knowledge_store import knowledge_store
 from app.services.query.embedding import embedding_service
-from app.services.gateway.auth_service import get_optional_user
+from app.services.gateway.auth_service import get_optional_user, require_admin_access
 from app.services.gateway.workspace_auth import verify_workspace_access
 from app.models.entities import User, Tenant, SourceDocument
 
@@ -24,7 +24,7 @@ def _resolve_tenant_ids(db: Session, tenant_id: Optional[str]) -> Optional[str]:
 def list_documents(
     tenant_id: Optional[str] = Query(None, description="Optional tenant ID or name; omit or 'all' to list all"),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_optional_user),
+    user: Optional[User] = Depends(require_admin_access),
 ):
     resolved = _resolve_tenant_ids(db, tenant_id)
     docs = knowledge_store.list_documents(db, tenant_id=resolved)
@@ -62,7 +62,14 @@ async def upload_document(
     user: Optional[User] = Depends(get_optional_user),
 ):
     resolved_tenant = _resolve_tenant_ids(db, tenant_id) or tenant_id
-    verify_workspace_access(db, resolved_tenant, request=request, user=user, allow_widget_key=False)
+    verify_workspace_access(
+        db,
+        resolved_tenant,
+        request=request,
+        user=user,
+        allow_widget_key=False,
+        force_secret_when_admin_locked=True,
+    )
 
     content_bytes = await file.read()
     if not content_bytes:
@@ -103,7 +110,14 @@ def delete_document(
     doc = db.query(SourceDocument).filter(SourceDocument.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    verify_workspace_access(db, doc.tenant_id, request=request, user=user, allow_widget_key=False)
+    verify_workspace_access(
+        db,
+        doc.tenant_id,
+        request=request,
+        user=user,
+        allow_widget_key=False,
+        force_secret_when_admin_locked=True,
+    )
     knowledge_store.delete_document(db, doc_id)
     return {"status": "deleted", "document_id": doc_id}
 
@@ -115,6 +129,7 @@ def search_knowledge(
     top_k: int = Query(3, ge=1, le=10),
     min_relevance: float = Query(0.45, ge=0.0, le=1.0),
     db: Session = Depends(get_db),
+    user: Optional[User] = Depends(require_admin_access),
 ):
     emb = embedding_service.get_embedding(query)
     resolved = _resolve_tenant_ids(db, tenant_id) or tenant_id

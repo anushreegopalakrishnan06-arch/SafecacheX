@@ -66,3 +66,23 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def require_admin_access(
+    user: Optional[User] = Depends(get_optional_user),
+) -> Optional[User]:
+    """Enforces authenticated admin access across dashboard management endpoints."""
+    if not settings.REQUIRE_ADMIN_AUTH:
+        return user
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if (user.role or "").lower() != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required",
+        )
+    return user

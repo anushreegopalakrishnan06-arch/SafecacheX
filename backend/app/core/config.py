@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     
     # Security & Auth
+    REQUIRE_ADMIN_AUTH: bool = True
     SECRET_KEY: str = "safecache-x-dev-secret-key-change-in-production-12345"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
     ALGORITHM: str = "HS256"

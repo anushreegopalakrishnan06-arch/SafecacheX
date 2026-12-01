@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.entities import Tenant, User, WorkspaceCredential
 
 
@@ -86,29 +87,47 @@ def verify_workspace_access(
     request: Request,
     user: Optional[User] = None,
     allow_widget_key: bool = True,
+    force_secret_when_admin_locked: bool = False,
 ) -> None:
     """
-    Enforces per-workspace API Key & domain protection when `require_api_key` is enabled.
+    Enforces per-workspace API Key & domain protection when `require_api_key` is enabled
+    (or on sensitive write operations when `REQUIRE_ADMIN_AUTH` is active).
     - Secret `scx_live_*` key (via X-API-Key or Bearer) authorizes full workspace operations.
     - Public `scx_pub_*` widget key (via X-Widget-Key) authorizes query reads only and checks `allowed_origins`.
     """
+    must_enforce_secret = bool(force_secret_when_admin_locked and settings.REQUIRE_ADMIN_AUTH)
+
+    # Authenticated JWT user scoped to this tenant or admin
+    if user and (user.role == "admin" or user.tenant_id == tenant_identifier):
+        return
+
     tenant = db.query(Tenant).filter((Tenant.id == tenant_identifier) | (Tenant.name == tenant_identifier)).first()
     if not tenant:
+        if must_enforce_secret:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin login or valid workspace API key required.",
+            )
+        return
+
+    if user and user.tenant_id == tenant.id:
         return
 
     cred = db.query(WorkspaceCredential).filter(WorkspaceCredential.tenant_id == tenant.id).first()
-    if not cred or not cred.require_api_key:
+    if not must_enforce_secret and (not cred or not cred.require_api_key):
         return
+
+    if not cred:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin authentication required for this operation.",
+        )
 
     if not cred.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Workspace API access is currently disabled.",
         )
-
-    # Authenticated JWT user scoped to this tenant or admin
-    if user and (user.tenant_id == tenant.id or user.role == "admin"):
-        return
 
     api_key = (request.headers.get("x-api-key") or "").strip()
     auth_header = (request.headers.get("authorization") or "").strip()
