@@ -90,6 +90,8 @@ class LLMAnswerGenerator:
         db.add(exec_log)
 
         # Record Cost Record
+        total_op = round(cost + 0.00013, 6)
+        cf_cost = 0.005
         cost_rec = CostRecord(
             id=str(uuid.uuid4()),
             request_id=request_id,
@@ -99,8 +101,9 @@ class LLMAnswerGenerator:
             vector_retrieval_cost=0.00005,
             verification_cost=0.00005,
             storage_cost=0.00001,
-            total_operational_cost=round(cost + 0.00013, 6),
-            counterfactual_cost=0.005,  # Cost if powerful un-cached model was called every time
+            total_operational_cost=total_op,
+            counterfactual_cost=cf_cost,
+            savings=round(max(0.0, cf_cost - total_op), 6),
         )
         db.add(cost_rec)
         db.commit()

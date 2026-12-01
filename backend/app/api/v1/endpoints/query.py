@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.database import get_db
-from app.models.entities import RequestLog, Tenant, User, CacheEntry
+from app.models.entities import RequestLog, Tenant, User, CacheEntry, CostRecord
+from app.services.config.settings_manager import settings_manager
 from app.schemas.query import (
     QueryRequest,
     QueryResponse,
@@ -75,34 +76,38 @@ def submit_query(
             db.add(tenant)
             db.flush()
 
+    # Load active runtime configuration dynamically from DB
+    live_settings = settings_manager.get_settings(db)
+
     # Step 1.5: Cache Security Engine (Module 13: Prompt Injection / Poisoning Check)
-    is_safe, threat_type, severity = cache_security_engine.inspect_query(
-        db=db,
-        query=query_in.query,
-        tenant_id=tenant.id,
-        request_id=request_id,
-    )
-    if not is_safe:
-        duration_ms = (time.perf_counter() - start_time) * 1000
-        trace = TraceMetadata(
-            request_id=request_id,
-            cache_hit=False,
-            wrong_cache_candidate_detected=False,
-            rejection_reason=f"Security Gate Intercepted: {threat_type} ({severity})",
-            selected_model="security_blocked",
-            latency_ms=round(duration_ms, 2),
-            cache_admission_status="SECURITY_BLOCKED",
-        )
-        return QueryResponse(
-            request_id=request_id,
+    if live_settings.prompt_injection_detection_enabled:
+        is_safe, threat_type, severity = cache_security_engine.inspect_query(
+            db=db,
             query=query_in.query,
-            answer=f"[Security Alert: Request Blocked] A {threat_type} ({severity}) was intercepted by SafeCache X Security Gate.",
-            source="security_blocked",
-            trace=trace,
+            tenant_id=tenant.id,
+            request_id=request_id,
         )
+        if not is_safe:
+            duration_ms = (time.perf_counter() - start_time) * 1000
+            trace = TraceMetadata(
+                request_id=request_id,
+                cache_hit=False,
+                wrong_cache_candidate_detected=False,
+                rejection_reason=f"Security Gate Intercepted: {threat_type} ({severity})",
+                selected_model="security_blocked",
+                latency_ms=round(duration_ms, 2),
+                cache_admission_status="SECURITY_BLOCKED",
+            )
+            return QueryResponse(
+                request_id=request_id,
+                query=query_in.query,
+                answer=f"[Security Alert: Request Blocked] A {threat_type} ({severity}) was intercepted by SafeCache X Security Gate.",
+                source="security_blocked",
+                trace=trace,
+            )
 
     # Step 2: Query Processing (Clean, Normalize, Intent, Entity, Numerical, PII check)
-    processed = query_processor.process(query_in.query)
+    processed = query_processor.process(query_in.query, mask_pii=live_settings.pii_masking_enabled)
 
     # Step 3: Embedding Generation
     embedding = embedding_service.get_embedding(processed.normalized_query)
@@ -124,6 +129,9 @@ def submit_query(
             query_embedding=embedding,
             tenant_id=tenant.id,
             top_k=5,
+            strong_threshold=live_settings.strong_threshold,
+            potential_threshold=live_settings.potential_threshold,
+            weak_threshold=live_settings.weak_threshold,
         )
 
         if candidates:
@@ -131,7 +139,17 @@ def submit_query(
             similarity_score = top_candidate.similarity_score
 
             # Step 5: Multi-Dimensional Similarity Analysis (Module 5)
-            multi_dim_score = multi_dimensional_analyzer.analyze(processed, top_candidate)
+            multi_dim_score = multi_dimensional_analyzer.analyze(
+                processed,
+                top_candidate,
+                weights={
+                    "semantic_weight": live_settings.semantic_weight,
+                    "intent_weight": live_settings.intent_weight,
+                    "entity_weight": live_settings.entity_weight,
+                    "numerical_weight": live_settings.numerical_weight,
+                    "attribute_weight": live_settings.attribute_weight,
+                },
+            )
 
             # Step 6: Trust Decision Orchestrator (Module 6)
             decision, reason, _ = tdo.evaluate(processed, top_candidate, multi_dim_score)
@@ -193,6 +211,7 @@ def submit_query(
             query=processed,
             routing_mode=query_in.routing_mode.value,
             forced_model=query_in.forced_model,
+            complexity_threshold=live_settings.complexity_threshold,
         )
 
         # B. RAG / Knowledge Retrieval (Module 9)
@@ -201,6 +220,12 @@ def submit_query(
             tenant_id=tenant.id,
             top_k=3,
         )
+        if not context_chunks and tenant.name != tenant.id:
+            context_chunks = knowledge_store.retrieve_context(
+                query_embedding=embedding,
+                tenant_id=tenant.name,
+                top_k=3,
+            )
 
         # C. Context-Grounded Answer Generation (Module 10)
         fresh_answer, exec_metrics = llm_generator.generate(
@@ -236,6 +261,25 @@ def submit_query(
         )
         admitted_status = "ADMITTED" if is_admitted else "ADMISSION_REJECTED"
         source_label = f"llm_regenerated ({routing_info.selected_model})" if wrong_candidate_detected else f"llm_fresh ({routing_info.selected_model})"
+
+    else:
+        # Record real counterfactual savings on cache hit
+        hit_op_cost = 0.00013
+        hit_cf_cost = 0.005
+        hit_cost_rec = CostRecord(
+            id=str(uuid.uuid4()),
+            request_id=request_id,
+            tenant_id=tenant.id,
+            llm_cost=0.0,
+            embedding_cost=0.00002,
+            vector_retrieval_cost=0.00005,
+            verification_cost=0.00005,
+            storage_cost=0.00001,
+            total_operational_cost=hit_op_cost,
+            counterfactual_cost=hit_cf_cost,
+            savings=round(hit_cf_cost - hit_op_cost, 6),
+        )
+        db.add(hit_cost_rec)
 
     duration_ms = (time.perf_counter() - start_time) * 1000
 

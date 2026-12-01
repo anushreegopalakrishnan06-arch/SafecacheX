@@ -79,19 +79,21 @@ class QueryProcessor:
         return list(dict.fromkeys(matches))
 
     @classmethod
-    def process(cls, raw_query: str) -> NormalizedQuery:
+    def process(cls, raw_query: str, mask_pii: bool = True) -> NormalizedQuery:
         """
         Executes full preprocessing pipeline:
-        1. Privacy Gate check (PII detection & masking).
+        1. Privacy Gate check (PII detection & masking if enabled).
         2. Text cleaning & normalization.
         3. Intent classification.
         4. Entity & Numerical constraint extraction.
         """
         # Step 1: Privacy gate
-        masked_query, has_pii, _ = privacy_gate.detect_and_mask_pii(raw_query)
-
-        # Step 2: Clean and normalize
-        effective_query = masked_query if has_pii else raw_query
+        if mask_pii:
+            masked_query, has_pii, _ = privacy_gate.detect_and_mask_pii(raw_query)
+            effective_query = masked_query if has_pii else raw_query
+        else:
+            masked_query, has_pii = raw_query, False
+            effective_query = raw_query
         cleaned = cls.clean_text(effective_query)
         normalized = cls.normalize_text(cleaned)
 

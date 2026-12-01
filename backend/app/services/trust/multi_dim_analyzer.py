@@ -33,9 +33,15 @@ class MultiDimensionalAnalyzer:
     WEIGHT_NUMERICAL = 0.15
     WEIGHT_CONTEXT = 0.15
 
-    def analyze(self, query: NormalizedQuery, candidate: CacheCandidate) -> MultiDimScore:
+    def analyze(
+        self,
+        query: NormalizedQuery,
+        candidate: CacheCandidate,
+        weights: Optional[Dict[str, float]] = None,
+    ) -> MultiDimScore:
         """
         Executes full multi-dimensional evaluation of a retrieved candidate against incoming query.
+        Supports dynamic runtime weights from SystemSettings.
         """
         mismatch_flags: List[str] = []
 
@@ -82,13 +88,25 @@ class MultiDimensionalAnalyzer:
         if candidate.tenant_id != "default-tenant" and candidate.tenant_id:
             tenant_compat = 1.0  # Tenant isolation is enforced upstream in vector query
 
-        # Calculate weighted overall score
+        # Calculate weighted overall score using live runtime weights (normalized to sum=1.0)
+        w_sem = weights.get("semantic_weight", self.WEIGHT_SEMANTIC) if weights else self.WEIGHT_SEMANTIC
+        w_int = weights.get("intent_weight", self.WEIGHT_INTENT) if weights else self.WEIGHT_INTENT
+        w_ent = weights.get("entity_weight", self.WEIGHT_ENTITY) if weights else self.WEIGHT_ENTITY
+        w_num = weights.get("numerical_weight", self.WEIGHT_NUMERICAL) if weights else self.WEIGHT_NUMERICAL
+        w_ctx = weights.get("attribute_weight", self.WEIGHT_CONTEXT) if weights else self.WEIGHT_CONTEXT
+
+        w_sum = w_sem + w_int + w_ent + w_num + w_ctx
+        if w_sum > 0 and abs(w_sum - 1.0) > 0.01:
+            w_sem, w_int, w_ent, w_num, w_ctx = (
+                w_sem / w_sum, w_int / w_sum, w_ent / w_sum, w_num / w_sum, w_ctx / w_sum
+            )
+
         overall_score = (
-            (semantic_sim * self.WEIGHT_SEMANTIC) +
-            (intent_sim * self.WEIGHT_INTENT) +
-            (entity_sim * self.WEIGHT_ENTITY) +
-            (numerical_sim * self.WEIGHT_NUMERICAL) +
-            (context_sim * self.WEIGHT_CONTEXT)
+            (semantic_sim * w_sem) +
+            (intent_sim * w_int) +
+            (entity_sim * w_ent) +
+            (numerical_sim * w_num) +
+            (context_sim * w_ctx)
         )
 
         # Apply Freshness penalty

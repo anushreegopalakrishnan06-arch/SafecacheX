@@ -33,13 +33,23 @@ class SemanticCacheEngine:
         self.potential_threshold = potential_threshold
         self.weak_threshold = weak_threshold
 
-    def classify_similarity(self, score: float) -> str:
-        """Categorizes raw cosine similarity score against configurable thresholds."""
-        if score >= self.strong_threshold:
+    def classify_similarity(
+        self,
+        score: float,
+        strong_threshold: Optional[float] = None,
+        potential_threshold: Optional[float] = None,
+        weak_threshold: Optional[float] = None,
+    ) -> str:
+        """Categorizes raw cosine similarity score against live configurable thresholds."""
+        s_th = strong_threshold if strong_threshold is not None else self.strong_threshold
+        p_th = potential_threshold if potential_threshold is not None else self.potential_threshold
+        w_th = weak_threshold if weak_threshold is not None else self.weak_threshold
+
+        if score >= s_th:
             return CandidateTier.STRONG
-        elif score >= self.potential_threshold:
+        elif score >= p_th:
             return CandidateTier.POTENTIAL
-        elif score >= self.weak_threshold:
+        elif score >= w_th:
             return CandidateTier.WEAK
         return CandidateTier.MISS
 
@@ -49,6 +59,9 @@ class SemanticCacheEngine:
         query_embedding: List[float],
         tenant_id: str,
         top_k: int = 5,
+        strong_threshold: Optional[float] = None,
+        potential_threshold: Optional[float] = None,
+        weak_threshold: Optional[float] = None,
     ) -> List[CacheCandidate]:
         """
         Executes vector search and retrieves rich CacheCandidate entries from database.
@@ -69,7 +82,12 @@ class SemanticCacheEngine:
         for res in vector_results:
             vector_id = res["vector_id"]
             sim_score = res["similarity"]
-            tier = self.classify_similarity(sim_score)
+            tier = self.classify_similarity(
+                sim_score,
+                strong_threshold=strong_threshold,
+                potential_threshold=potential_threshold,
+                weak_threshold=weak_threshold,
+            )
 
             stmt = select(CacheEntry).where(
                 CacheEntry.vector_id == vector_id,

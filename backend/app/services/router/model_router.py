@@ -146,6 +146,7 @@ class ModelRouter:
         routing_mode: str = "auto",
         forced_model: Optional[str] = None,
         force_local: bool = False,
+        complexity_threshold: float = 0.55,
     ) -> RoutingDecision:
         """
         Executes routing algorithm and produces RoutingDecision.
@@ -185,13 +186,13 @@ class ModelRouter:
         # 3. Automated complexity-based adaptive routing
         complexity, reason = self.analyze_complexity(query)
 
-        # Thresholds: >= 0.55 selects Powerful LLM; otherwise Cheap LLM
-        if complexity >= 0.55:
+        # Thresholds: >= complexity_threshold selects Powerful LLM; otherwise Cheap LLM
+        if complexity >= complexity_threshold:
             desired_category = ModelCategory.POWERFUL
-            category_reason = f"High complexity score ({complexity:.2f}) requiring advanced reasoning: {reason}"
+            category_reason = f"High complexity score ({complexity:.2f} >= {complexity_threshold:.2f}) requiring advanced reasoning: {reason}"
         else:
             desired_category = ModelCategory.CHEAP
-            category_reason = f"Low complexity score ({complexity:.2f}) suitable for cost-optimized LLM: {reason}"
+            category_reason = f"Low complexity score ({complexity:.2f} < {complexity_threshold:.2f}) suitable for cost-optimized LLM: {reason}"
 
         # Find best available model in desired category
         matching = [m for m in models if m.category == desired_category.value and m.is_available]

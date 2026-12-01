@@ -30,6 +30,9 @@ class SettingsManager:
                 self._cached_settings = SystemSettingsSchema(**record.value)
             except Exception as e:
                 logger.warning(f"Failed to parse stored settings: {e}. Using defaults.")
+                self._cached_settings = SystemSettingsSchema()
+        else:
+            self._cached_settings = SystemSettingsSchema()
         return self._cached_settings
 
     def update_settings(self, updates: SystemSettingsUpdateSchema, db: Session) -> SystemSettingsSchema:
