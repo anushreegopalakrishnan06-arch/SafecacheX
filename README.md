@@ -2,11 +2,21 @@
 
 **Trust-Aware, Cost-Optimized and Self-Adaptive Semantic Caching Middleware for LLM Applications**
 
-[![CI / CD Test Suite](https://img.shields.io/badge/tests-38%20passed-emerald.svg)](https://github.com/anushreegopalakrishnan06-arch/SafecacheX)
+[![CI / CD Test Suite](https://img.shields.io/badge/tests-42%20passed-emerald.svg)](https://github.com/anushreegopalakrishnan06-arch/SafecacheX)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-teal.svg)](https://safecache-x.vercel.app/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg)](https://fastapi.tiangolo.com/)
 [![React 18](https://img.shields.io/badge/React-18.0+-61DAFB.svg)](https://react.dev/)
 [![ChromaDB](https://img.shields.io/badge/VectorDB-ChromaDB-purple.svg)](https://www.trychroma.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+---
+
+## Live Demo
+
+* **Web Application (Vercel):** [https://safecache-x.vercel.app/](https://safecache-x.vercel.app/)
+* **Backend API & Swagger Docs (Render):** [https://safecachex-backend-fadl.onrender.com/api/v1/docs](https://safecachex-backend-fadl.onrender.com/api/v1/docs)
+
+> **Note:** The backend runs on Render's free tier and spins down after 15 minutes of inactivity; the first request may take ~30–45 seconds to wake up. On first visit, initialize your Administrator account on the login screen.
 
 ---
 
