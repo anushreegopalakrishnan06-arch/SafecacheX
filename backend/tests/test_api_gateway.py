@@ -105,3 +105,74 @@ def test_chatbot_integration_endpoints(client):
     assert "application/javascript" in widget_res.headers.get("content-type", "")
     assert "hospital" in widget_res.text
     assert "/api/v1/query" in widget_res.text
+
+
+def test_workspace_api_key_and_origin_enforcement(client):
+    import io
+
+    # Provision and lock tenant-a + tenant-b credentials
+    cred_a = client.get("/api/v1/connect/credentials/test-sec-a").json()
+    cred_b = client.get("/api/v1/connect/credentials/test-sec-b").json()
+    assert cred_a["api_key"].startswith("scx_live_")
+    assert cred_a["widget_key"].startswith("scx_pub_")
+
+    lock_res = client.put(
+        "/api/v1/connect/credentials/test-sec-a",
+        json={"require_api_key": True, "allowed_origins": "https://trusted.example.com"},
+    )
+    assert lock_res.status_code == 200
+    assert lock_res.json()["require_api_key"] is True
+
+    # Missing key -> 401
+    unauth = client.post("/api/v1/query", json={"query": "Hi", "tenant_id": "test-sec-a"})
+    assert unauth.status_code == 401
+
+    # Cross-tenant key -> 403
+    wrong_tenant = client.post(
+        "/api/v1/query",
+        headers={"X-API-Key": cred_b["api_key"]},
+        json={"query": "Hi", "tenant_id": "test-sec-a"},
+    )
+    assert wrong_tenant.status_code == 403
+
+    # Valid secret key via OpenAI Bearer -> 200
+    ok_chat = client.post(
+        "/api/v1/chat/completions",
+        headers={"Authorization": f"Bearer {cred_a['api_key']}", "X-Tenant-ID": "test-sec-a"},
+        json={"model": "auto", "messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert ok_chat.status_code == 200
+
+    # Widget key with disallowed origin -> 403; with allowed origin -> 200
+    bad_origin = client.post(
+        "/api/v1/query",
+        headers={"X-Widget-Key": cred_a["widget_key"], "Origin": "https://evil.example.com"},
+        json={"query": "Hi", "tenant_id": "test-sec-a"},
+    )
+    assert bad_origin.status_code == 403
+
+    ok_origin = client.post(
+        "/api/v1/query",
+        headers={"X-Widget-Key": cred_a["widget_key"], "Origin": "https://trusted.example.com"},
+        json={"query": "Hi", "tenant_id": "test-sec-a"},
+    )
+    assert ok_origin.status_code == 200
+
+    # Public widget key cannot upload documents -> 403
+    upload_with_widget = client.post(
+        "/api/v1/knowledge/upload",
+        headers={"X-Widget-Key": cred_a["widget_key"], "Origin": "https://trusted.example.com"},
+        data={"tenant_id": "test-sec-a"},
+        files={"file": ("doc.txt", io.BytesIO(b"secret policy text"), "text/plain")},
+    )
+    assert upload_with_widget.status_code == 403
+
+    # Key rotation invalidates previous secret key
+    rotated = client.post("/api/v1/connect/credentials/test-sec-a/rotate").json()
+    assert rotated["api_key"] != cred_a["api_key"]
+    old_key_req = client.post(
+        "/api/v1/query",
+        headers={"X-API-Key": cred_a["api_key"]},
+        json={"query": "Hi", "tenant_id": "test-sec-a"},
+    )
+    assert old_key_req.status_code == 401

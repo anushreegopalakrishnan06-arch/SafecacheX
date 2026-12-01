@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -7,7 +7,8 @@ from app.schemas.rag import DocumentResponse, ChunkRetrievalResult
 from app.services.rag.knowledge_store import knowledge_store
 from app.services.query.embedding import embedding_service
 from app.services.gateway.auth_service import get_optional_user
-from app.models.entities import User, Tenant
+from app.services.gateway.workspace_auth import verify_workspace_access
+from app.models.entities import User, Tenant, SourceDocument
 
 router = APIRouter()
 
@@ -54,16 +55,18 @@ def list_documents(
 
 @router.post("/upload", response_model=DocumentResponse, summary="Upload and index source document for RAG")
 async def upload_document(
+    request: Request,
     file: UploadFile = File(...),
     tenant_id: str = Form("default-tenant"),
     db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_optional_user),
 ):
+    resolved_tenant = _resolve_tenant_ids(db, tenant_id) or tenant_id
+    verify_workspace_access(db, resolved_tenant, request=request, user=user, allow_widget_key=False)
+
     content_bytes = await file.read()
     if not content_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-
-    # Resolve tenant ID consistently with query pipeline
-    resolved_tenant = _resolve_tenant_ids(db, tenant_id) or tenant_id
 
     filename = file.filename or "uploaded_document.txt"
     file_type = "pdf" if filename.lower().endswith(".pdf") else "txt"
@@ -93,11 +96,15 @@ async def upload_document(
 @router.delete("/documents/{doc_id}", summary="Delete a source document from the Knowledge Base")
 def delete_document(
     doc_id: str,
+    request: Request,
     db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_optional_user),
 ):
-    deleted = knowledge_store.delete_document(db, doc_id)
-    if not deleted:
+    doc = db.query(SourceDocument).filter(SourceDocument.id == doc_id).first()
+    if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    verify_workspace_access(db, doc.tenant_id, request=request, user=user, allow_widget_key=False)
+    knowledge_store.delete_document(db, doc_id)
     return {"status": "deleted", "document_id": doc_id}
 
 

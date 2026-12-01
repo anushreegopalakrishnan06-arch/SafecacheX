@@ -6,12 +6,66 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.entities import User
+from app.models.entities import User, WorkspaceCredential
 from app.schemas.query import QueryRequest, RoutingMode
 from app.services.gateway.auth_service import get_optional_user
+from app.services.gateway.workspace_auth import get_or_create_credential, rotate_credential
 from app.api.v1.endpoints.query import submit_query
 
 router = APIRouter()
+
+
+class CredentialUpdateRequest(BaseModel):
+    require_api_key: Optional[bool] = None
+    allowed_origins: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+def _serialize_credential(cred: WorkspaceCredential) -> Dict[str, Any]:
+    return {
+        "tenant_id": cred.tenant_id,
+        "api_key": cred.api_key,
+        "widget_key": cred.widget_key,
+        "allowed_origins": cred.allowed_origins or "",
+        "require_api_key": bool(cred.require_api_key),
+        "is_active": bool(cred.is_active),
+        "rotated_at": cred.rotated_at,
+    }
+
+
+@router.get("/connect/credentials/{tenant_id}", summary="Get or initialize workspace API & widget credentials")
+def get_workspace_credentials(tenant_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    cred = get_or_create_credential(db, tenant_id)
+    return _serialize_credential(cred)
+
+
+@router.put("/connect/credentials/{tenant_id}", summary="Update workspace API key enforcement & allowed domains")
+def update_workspace_credentials(
+    tenant_id: str,
+    payload: CredentialUpdateRequest,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cred = get_or_create_credential(db, tenant_id)
+    if payload.require_api_key is not None:
+        cred.require_api_key = payload.require_api_key
+    if payload.allowed_origins is not None:
+        cred.allowed_origins = payload.allowed_origins.strip()
+    if payload.is_active is not None:
+        cred.is_active = payload.is_active
+    db.commit()
+    db.refresh(cred)
+    return _serialize_credential(cred)
+
+
+@router.post("/connect/credentials/{tenant_id}/rotate", summary="Rotate secret API key and/or public widget key")
+def rotate_workspace_credentials(
+    tenant_id: str,
+    rotate_secret: bool = Query(True),
+    rotate_widget: bool = Query(True),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cred = rotate_credential(db, tenant_id, rotate_secret=rotate_secret, rotate_widget=rotate_widget)
+    return _serialize_credential(cred)
 
 
 class ChatMessage(BaseModel):
@@ -122,6 +176,7 @@ def get_chatbot_widget_script(
   var apiBase = (scriptEl && scriptEl.getAttribute('data-api')) || parsedOrigin;
   var tenantId = (scriptEl && scriptEl.getAttribute('data-tenant')) || '__DEFAULT_TENANT__';
   var botTitle = (scriptEl && scriptEl.getAttribute('data-title')) || '__DEFAULT_TITLE__';
+  var widgetKey = (scriptEl && scriptEl.getAttribute('data-key')) || '';
 
   var style = document.createElement('style');
   style.textContent =
@@ -185,13 +240,23 @@ def get_chatbot_widget_script(
     input.value = '';
     appendMsg('scx-u', q);
 
+    var hdrs = { 'Content-Type': 'application/json' };
+    if (widgetKey) hdrs['X-Widget-Key'] = widgetKey;
+
     fetch(apiBase.replace(/\/$/, '') + '/api/v1/query', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: hdrs,
       body: JSON.stringify({ query: q, tenant_id: tenantId, routing_mode: 'auto' })
     })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
+      .then(function (r) {
+        return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; });
+      })
+      .then(function (res) {
+        var data = res.data || {};
+        if (!res.ok) {
+          appendMsg('scx-b', data.detail || ('Request rejected (' + res.status + '). Check API/Widget key or allowed domain.'));
+          return;
+        }
         var t = data.trace || {};
         var tag = t.cache_hit ? 'Cached Response' : (t.grounding_verdict || 'Verified');
         appendMsg('scx-b', data.answer || 'No response received.', tag + ' | ' + Math.round(t.latency_ms || 0) + ' ms');

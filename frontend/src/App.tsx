@@ -38,6 +38,9 @@ import {
   Copy,
   Check,
   MessageSquare,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   QueryResponse,
@@ -186,9 +189,98 @@ export function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [connectTesting, setConnectTesting] = useState(false);
   const [connectTestResult, setConnectTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [workspaceCreds, setWorkspaceCreds] = useState<{
+    tenant_id: string;
+    api_key: string;
+    widget_key: string;
+    allowed_origins: string;
+    require_api_key: boolean;
+    is_active: boolean;
+    rotated_at?: string;
+  } | null>(null);
+  const [credsLoading, setCredsLoading] = useState(false);
+  const [allowedOriginsInput, setAllowedOriginsInput] = useState('');
+  const [revealSecretKey, setRevealSecretKey] = useState(false);
 
   const integrationTenant = tenantScope !== 'all' ? tenantScope : (tenantInput || 'default-tenant');
   const cleanApiBase = (connectApiBase || 'http://localhost:8000').replace(/\/+$/, '');
+
+  const fetchWorkspaceCredentials = async (targetTenant: string) => {
+    setCredsLoading(true);
+    try {
+      const res = await fetch(`/api/v1/connect/credentials/${encodeURIComponent(targetTenant)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setWorkspaceCreds(data);
+        setAllowedOriginsInput(data.allowed_origins || '');
+        return data;
+      }
+    } catch (e) {
+      console.error('Failed to load workspace credentials:', e);
+    } finally {
+      setCredsLoading(false);
+    }
+    return null;
+  };
+
+  const getWorkspaceAuthHeaders = async (targetTenant: string): Promise<Record<string, string>> => {
+    if (workspaceCreds && workspaceCreds.tenant_id === targetTenant && workspaceCreds.api_key) {
+      return { 'X-API-Key': workspaceCreds.api_key };
+    }
+    const fetched = await fetchWorkspaceCredentials(targetTenant);
+    return fetched?.api_key ? { 'X-API-Key': fetched.api_key } : {};
+  };
+
+  const handleToggleApiKeyLock = async () => {
+    if (!workspaceCreds) return;
+    try {
+      const res = await fetch(`/api/v1/connect/credentials/${encodeURIComponent(integrationTenant)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ require_api_key: !workspaceCreds.require_api_key }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setWorkspaceCreds(updated);
+      }
+    } catch (e) {
+      console.error('Failed to update API key protection:', e);
+    }
+  };
+
+  const handleSaveAllowedOrigins = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(`/api/v1/connect/credentials/${encodeURIComponent(integrationTenant)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowed_origins: allowedOriginsInput }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setWorkspaceCreds(updated);
+        setConnectTestResult({ ok: true, text: `Saved allowed domains for '${integrationTenant}'.` });
+      }
+    } catch (e) {
+      console.error('Failed to save allowed domains:', e);
+    }
+  };
+
+  const handleRotateCredentials = async () => {
+    if (!confirm(`Rotate API and Widget keys for '${integrationTenant}'? Previous keys will stop working immediately.`)) return;
+    try {
+      const res = await fetch(`/api/v1/connect/credentials/${encodeURIComponent(integrationTenant)}/rotate`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setWorkspaceCreds(updated);
+        setConnectTestResult({ ok: true, text: `Rotated API & Widget keys for '${integrationTenant}'.` });
+      }
+    } catch (e) {
+      console.error('Failed to rotate credentials:', e);
+    }
+  };
 
   const handleCopySnippet = async (key: string, text: string) => {
     try {
@@ -204,11 +296,13 @@ export function App() {
     setConnectTesting(true);
     setConnectTestResult(null);
     try {
+      const authHdrs = await getWorkspaceAuthHeaders(integrationTenant);
       const res = await fetch('/api/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Tenant-ID': integrationTenant,
+          ...authHdrs,
         },
         body: JSON.stringify({
           model: 'auto',
@@ -305,6 +399,8 @@ export function App() {
       fetchCostData();
     } else if (activeTab === 'benchmark' && !benchmarkReport) {
       runBenchmark();
+    } else if (activeTab === 'connect') {
+      fetchWorkspaceCredentials(integrationTenant);
     } else if (activeTab === 'settings') {
       fetchSystemSettings();
     }
@@ -349,9 +445,10 @@ export function App() {
     setErrorMsg(null);
 
     try {
+      const authHdrs = await getWorkspaceAuthHeaders(tenantInput);
       const res = await fetch('/api/v1/query', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHdrs },
         body: JSON.stringify({
           query: queryInput,
           tenant_id: tenantInput,
@@ -585,8 +682,10 @@ export function App() {
       }
       formData.append('tenant_id', tenantInput);
 
+      const authHdrs = await getWorkspaceAuthHeaders(tenantInput);
       const res = await fetch('/api/v1/knowledge/upload', {
         method: 'POST',
+        headers: authHdrs,
         body: formData,
       });
 
@@ -605,10 +704,11 @@ export function App() {
     }
   };
 
-  const handleDeleteDocument = async (docId: string) => {
+  const handleDeleteDocument = async (docId: string, docTenantId?: string) => {
     if (!confirm('Delete this document and its indexed chunks from the Knowledge Base?')) return;
     try {
-      const res = await fetch(`/api/v1/knowledge/documents/${docId}`, { method: 'DELETE' });
+      const authHdrs = await getWorkspaceAuthHeaders(docTenantId || integrationTenant);
+      const res = await fetch(`/api/v1/knowledge/documents/${docId}`, { method: 'DELETE', headers: authHdrs });
       if (res.ok) {
         fetchDocuments();
         fetchSystemMetrics();
@@ -2281,7 +2381,7 @@ export function App() {
                             </td>
                             <td className="px-4 py-3 text-right">
                               <button
-                                onClick={() => handleDeleteDocument(doc.id)}
+                                onClick={() => handleDeleteDocument(doc.id, doc.tenant_id)}
                                 className="p-1.5 rounded bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-800/40 transition"
                                 title="Delete document and chunks"
                               >
@@ -3032,13 +3132,16 @@ export function App() {
 
           {/* CONNECT CHATBOT / INTEGRATION HUB */}
           {activeTab === 'connect' && (() => {
-            const widgetCode = `<script\n  src="${cleanApiBase}/api/v1/widget.js"\n  data-api="${cleanApiBase}"\n  data-tenant="${integrationTenant}"\n  data-title="${connectBotTitle}"\n></script>`;
+            const secretKeyVal = workspaceCreds?.api_key || 'YOUR_WORKSPACE_API_KEY';
+            const widgetKeyVal = workspaceCreds?.widget_key || 'YOUR_WIDGET_KEY';
+
+            const widgetCode = `<script\n  src="${cleanApiBase}/api/v1/widget.js"\n  data-api="${cleanApiBase}"\n  data-tenant="${integrationTenant}"\n  data-key="${widgetKeyVal}"\n  data-title="${connectBotTitle}"\n></script>`;
 
             const openaiPythonCode = `from openai import OpenAI
 
 client = OpenAI(
     base_url="${cleanApiBase}/api/v1",
-    api_key="safecache-gateway",
+    api_key="${secretKeyVal}",
     default_headers={"X-Tenant-ID": "${integrationTenant}"}
 )
 
@@ -3053,7 +3156,7 @@ print(response.choices[0].message.content)`;
 
 const client = new OpenAI({
   baseURL: "${cleanApiBase}/api/v1",
-  apiKey: "safecache-gateway",
+  apiKey: "${secretKeyVal}",
   defaultHeaders: { "X-Tenant-ID": "${integrationTenant}" }
 });
 
@@ -3069,6 +3172,7 @@ console.log(res.choices[0].message.content);`;
 
 res = requests.post(
     "${cleanApiBase}/api/v1/query",
+    headers={"X-API-Key": "${secretKeyVal}"},
     json={
         "query": "What is the consultation fee for 2025?",
         "tenant_id": "${integrationTenant}",
@@ -3080,7 +3184,10 @@ print("Answer:", data["answer"])
 print("Cache Hit:", data["trace"]["cache_hit"])`,
               javascript: `const res = await fetch("${cleanApiBase}/api/v1/query", {
   method: "POST",
-  headers: { "Content-Type": "application/json" },
+  headers: {
+    "Content-Type": "application/json",
+    "X-API-Key": "${secretKeyVal}"
+  },
   body: JSON.stringify({
     query: userQuestion,
     tenant_id: "${integrationTenant}",
@@ -3091,10 +3198,12 @@ const data = await res.json();
 console.log(data.answer, data.trace.cache_hit);`,
               curl: `curl -X POST "${cleanApiBase}/api/v1/query" \\
   -H "Content-Type: application/json" \\
+  -H "X-API-Key: ${secretKeyVal}" \\
   -d '{"query":"What is the consultation fee for 2025?","tenant_id":"${integrationTenant}","routing_mode":"auto"}'`,
             };
 
             const uploadSnippet = `curl -X POST "${cleanApiBase}/api/v1/knowledge/upload" \\
+  -H "X-API-Key: ${secretKeyVal}" \\
   -F "tenant_id=${integrationTenant}" \\
   -F "file=@your_policy_document.pdf"`;
 
@@ -3175,6 +3284,104 @@ console.log(data.answer, data.trace.cache_hit);`,
                       placeholder="AI Support Assistant"
                       className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
                     />
+                  </div>
+                </div>
+
+                {/* API Key & Access Protection Card */}
+                <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-800 pb-4">
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <KeyRound className="w-4 h-4 text-teal-400" /> Workspace API Key &amp; Misuse Protection
+                      </h3>
+                      <p className="text-xs text-gray-400 mt-0.5">
+                        Protect workspace <strong className="text-teal-300">{integrationTenant}</strong> so unauthorized callers cannot query or upload documents without a valid key or allowed domain.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleToggleApiKeyLock}
+                        disabled={credsLoading || !workspaceCreds}
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 ${
+                          workspaceCreds?.require_api_key
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                        }`}
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        {workspaceCreds?.require_api_key ? 'API Key Lock: ON' : 'API Key Lock: OFF (Enable)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRotateCredentials}
+                        className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
+                        title="Generate fresh API & Widget keys"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 text-teal-400" /> Rotate Keys
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="p-3.5 rounded-lg bg-gray-900 border border-gray-800 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-gray-300">Secret API Key (Backend / OpenAI SDK / Upload)</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRevealSecretKey(!revealSecretKey)}
+                            className="p-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300"
+                            title={revealSecretKey ? 'Hide key' : 'Show key'}
+                          >
+                            {revealSecretKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopySnippet('secret-key', secretKeyVal)}
+                            className="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 text-[11px] flex items-center gap-1"
+                          >
+                            {copiedKey === 'secret-key' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            {copiedKey === 'secret-key' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                      </div>
+                      <p className="font-mono text-xs text-teal-300 break-all">
+                        {revealSecretKey ? secretKeyVal : `${secretKeyVal.slice(0, 12)}••••••••••••••••`}
+                      </p>
+                      <p className="text-[10px] text-gray-500">Keep private in server code or env variables. Grants full query + document upload access.</p>
+                    </div>
+
+                    <div className="p-3.5 rounded-lg bg-gray-900 border border-gray-800 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-gray-300">Public Widget Key (Website Chat &lt;script&gt;)</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopySnippet('widget-key', widgetKeyVal)}
+                          className="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 text-[11px] flex items-center gap-1"
+                        >
+                          {copiedKey === 'widget-key' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          {copiedKey === 'widget-key' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                      <p className="font-mono text-xs text-emerald-300 break-all">{widgetKeyVal}</p>
+                      <form onSubmit={handleSaveAllowedOrigins} className="flex gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={allowedOriginsInput}
+                          onChange={(e) => setAllowedOriginsInput(e.target.value)}
+                          placeholder="Allowed domains (blank = any, or https://mysite.com, http://localhost:5173)"
+                          className="flex-1 bg-gray-950 border border-gray-700 rounded px-2.5 py-1 text-[11px] text-white focus:outline-none focus:border-teal-500"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-1 bg-teal-600 hover:bg-teal-500 text-white rounded text-[11px] font-semibold shrink-0"
+                        >
+                          Save Domains
+                        </button>
+                      </form>
+                    </div>
                   </div>
                 </div>
 

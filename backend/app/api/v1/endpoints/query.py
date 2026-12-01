@@ -18,6 +18,7 @@ from app.schemas.query import (
 )
 from app.services.gateway.rate_limiter import rate_limiter
 from app.services.gateway.auth_service import get_optional_user
+from app.services.gateway.workspace_auth import verify_workspace_access
 from app.services.query.processor import query_processor
 from app.services.query.embedding import embedding_service
 from app.services.cache.cache_engine import cache_engine
@@ -75,6 +76,9 @@ def submit_query(
             tenant = Tenant(id=tenant_id, name=tenant_id, description="Auto-provisioned tenant")
             db.add(tenant)
             db.flush()
+
+    # Enforce per-workspace API Key / Widget Key access rules if enabled
+    verify_workspace_access(db, tenant.id, request=request, user=user, allow_widget_key=True)
 
     # Load active runtime configuration dynamically from DB
     live_settings = settings_manager.get_settings(db)

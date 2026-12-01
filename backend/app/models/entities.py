@@ -294,3 +294,17 @@ class SystemSetting(Base):
     value = Column(JSON, nullable=False)
     description = Column(String(255), nullable=True)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class WorkspaceCredential(Base):
+    __tablename__ = "workspace_credentials"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    tenant_id = Column(String(100), ForeignKey("tenants.id"), nullable=False, unique=True, index=True)
+    api_key = Column(String(128), nullable=False, unique=True, index=True)
+    widget_key = Column(String(128), nullable=False, unique=True, index=True)
+    allowed_origins = Column(String(500), default="")
+    require_api_key = Column(Boolean, default=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    rotated_at = Column(DateTime, default=datetime.datetime.utcnow)
