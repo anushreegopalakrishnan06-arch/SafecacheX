@@ -7,19 +7,34 @@ from app.schemas.rag import DocumentResponse, ChunkRetrievalResult
 from app.services.rag.knowledge_store import knowledge_store
 from app.services.query.embedding import embedding_service
 from app.services.gateway.auth_service import get_optional_user
-from app.models.entities import User
+from app.models.entities import User, Tenant
 
 router = APIRouter()
 
 
-@router.get("/documents", response_model=List[DocumentResponse], summary="List all source knowledge documents")
+def _resolve_tenant_ids(db: Session, tenant_id: Optional[str]) -> Optional[str]:
+    if not tenant_id or tenant_id == "all":
+        return None
+    t = db.query(Tenant).filter((Tenant.id == tenant_id) | (Tenant.name == tenant_id)).first()
+    return t.id if t else tenant_id
+
+
+@router.get("/documents", response_model=List[DocumentResponse], summary="List source knowledge documents")
 def list_documents(
-    tenant_id: Optional[str] = "default-tenant",
+    tenant_id: Optional[str] = Query(None, description="Optional tenant ID or name; omit or 'all' to list all"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
 ):
-    eff_tenant = tenant_id or (user.tenant_id if user else "default-tenant")
-    docs = knowledge_store.list_documents(db, tenant_id=eff_tenant)
+    resolved = _resolve_tenant_ids(db, tenant_id)
+    docs = knowledge_store.list_documents(db, tenant_id=resolved)
+    # Also match by raw name if stored under raw tenant name prior to tenant provisioning
+    if tenant_id and tenant_id != "all" and resolved != tenant_id:
+        extra = knowledge_store.list_documents(db, tenant_id=tenant_id)
+        seen = {d.id for d in docs}
+        for d in extra:
+            if d.id not in seen:
+                docs.append(d)
+
     return [
         DocumentResponse(
             id=d.id,
@@ -47,12 +62,15 @@ async def upload_document(
     if not content_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
+    # Resolve tenant ID consistently with query pipeline
+    resolved_tenant = _resolve_tenant_ids(db, tenant_id) or tenant_id
+
     filename = file.filename or "uploaded_document.txt"
     file_type = "pdf" if filename.lower().endswith(".pdf") else "txt"
 
     doc = knowledge_store.ingest_document(
         db=db,
-        tenant_id=tenant_id,
+        tenant_id=resolved_tenant,
         filename=filename,
         content_bytes=content_bytes,
         file_type=file_type,
@@ -72,17 +90,38 @@ async def upload_document(
     )
 
 
+@router.delete("/documents/{doc_id}", summary="Delete a source document from the Knowledge Base")
+def delete_document(
+    doc_id: str,
+    db: Session = Depends(get_db),
+):
+    deleted = knowledge_store.delete_document(db, doc_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"status": "deleted", "document_id": doc_id}
+
+
 @router.post("/search", response_model=List[ChunkRetrievalResult], summary="Semantic search in knowledge base")
 def search_knowledge(
     query: str = Query(..., min_length=1),
     tenant_id: str = Query("default-tenant"),
     top_k: int = Query(3, ge=1, le=10),
     min_relevance: float = Query(0.45, ge=0.0, le=1.0),
+    db: Session = Depends(get_db),
 ):
     emb = embedding_service.get_embedding(query)
-    return knowledge_store.retrieve_context(
+    resolved = _resolve_tenant_ids(db, tenant_id) or tenant_id
+    chunks = knowledge_store.retrieve_context(
         query_embedding=emb,
-        tenant_id=tenant_id,
+        tenant_id=resolved,
         top_k=top_k,
         min_relevance=min_relevance,
     )
+    if not chunks and resolved != tenant_id:
+        chunks = knowledge_store.retrieve_context(
+            query_embedding=emb,
+            tenant_id=tenant_id,
+            top_k=top_k,
+            min_relevance=min_relevance,
+        )
+    return chunks

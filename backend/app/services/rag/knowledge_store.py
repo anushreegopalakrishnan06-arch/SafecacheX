@@ -309,12 +309,38 @@ class KnowledgeStore:
         candidates.sort(key=lambda x: x["similarity_score"], reverse=True)
         return [ChunkRetrievalResult(**c) for c in candidates[:top_k]]
 
-    def list_documents(self, db: Session, tenant_id: str) -> List[SourceDocument]:
-        """Returns all registered source documents for tenant."""
-        stmt = select(SourceDocument).where(
-            SourceDocument.tenant_id == tenant_id
-        ).order_by(desc(SourceDocument.created_at))
+    def list_documents(self, db: Session, tenant_id: Optional[str] = None) -> List[SourceDocument]:
+        """Returns registered source documents (filtered by tenant if provided, or all)."""
+        stmt = select(SourceDocument)
+        if tenant_id and tenant_id != "all":
+            stmt = stmt.where(SourceDocument.tenant_id == tenant_id)
+        stmt = stmt.order_by(desc(SourceDocument.created_at))
         return list(db.execute(stmt).scalars().all())
+
+    def delete_document(self, db: Session, doc_id: str) -> bool:
+        """Deletes a source document and its chunks from DB and fallback index."""
+        doc = db.query(SourceDocument).filter(SourceDocument.id == doc_id).first()
+        if not doc:
+            return False
+
+        # Remove from fallback index
+        fallback_data = self._load_fallback()
+        keys_to_remove = [k for k, v in fallback_data.items() if v.get("metadata", {}).get("document_id") == doc_id]
+        for k in keys_to_remove:
+            fallback_data.pop(k, None)
+        if keys_to_remove:
+            self._save_fallback(fallback_data)
+
+        # Remove from ChromaDB if initialized
+        if self._chroma_collection is not None:
+            try:
+                self._chroma_collection.delete(where={"document_id": doc_id})
+            except Exception as e:
+                logger.warning(f"Failed deleting doc chunks from ChromaDB: {e}")
+
+        db.delete(doc)
+        db.commit()
+        return True
 
     def clear(self):
         """Clears knowledge store for test cleanup."""
