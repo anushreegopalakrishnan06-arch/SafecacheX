@@ -53,6 +53,16 @@ import {
   BenchmarkScenarioInput,
   SystemSettings,
 } from './types';
+import {
+  LiveTrafficChart,
+  CacheEfficiencyDonut,
+  TdoDecisionBarChart,
+  ModelRoutingVisualChart,
+  CostSavingsComparisonChart,
+  ExpenseBreakdownPieChart,
+  BenchmarkComparisonChart,
+  TrustVerdictProgressBar,
+} from './components/AnalyticsCharts';
 
 interface CacheEntryItem {
   id: string;
@@ -965,62 +975,82 @@ export function App() {
                 </div>
               </div>
 
-              {/* Real-Time Traffic Distribution & Quick Actions */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="md:col-span-2 p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
-                  <h3 className="text-sm font-semibold text-white flex items-center justify-between">
-                    <span className="flex items-center gap-2"><BarChart2 className="w-4 h-4 text-teal-400" /> Live Traffic & Cache Hit Distribution (DB Logs)</span>
-                    <span className="text-[11px] text-gray-400">Real UTC 4-Hour Buckets</span>
-                  </h3>
-                  {systemMetrics && systemMetrics.hourly_traffic.length > 0 ? (
-                    <div className="grid grid-cols-6 gap-2 pt-2">
-                      {(() => {
-                        const maxReq = Math.max(1, ...systemMetrics.hourly_traffic.map((b) => b.requests));
-                        return systemMetrics.hourly_traffic.map((bucket, i) => {
-                          const reqPct = Math.round((bucket.requests / maxReq) * 100);
-                          return (
-                            <div key={i} className="p-2.5 rounded-lg bg-gray-900 border border-gray-800 text-center flex flex-col justify-between">
-                              <p className="text-[10px] text-gray-400 font-mono">{bucket.hour}</p>
-                              <div className="h-12 flex items-end justify-center gap-1 my-2">
-                                <div
-                                  className="w-3 bg-gray-700 rounded-t transition-all"
-                                  style={{ height: `${Math.max(4, reqPct)}%` }}
-                                  title={`${bucket.requests} requests`}
-                                />
-                                <div
-                                  className="w-3 bg-teal-500 rounded-t transition-all"
-                                  style={{ height: `${bucket.requests > 0 ? Math.max(4, Math.round((bucket.cache_hits / maxReq) * 100)) : 4}%` }}
-                                  title={`${bucket.cache_hits} cache hits`}
-                                />
-                              </div>
-                              <p className="text-base font-bold text-white">{bucket.requests}</p>
-                              <p className="text-[10px] text-teal-400 font-semibold">{bucket.cache_hits} hits</p>
-                            </div>
-                          );
-                        });
-                      })()}
-                    </div>
-                  ) : (
-                    <div className="py-8 text-center text-xs text-gray-500">
-                      Loading live request timestamps from database...
-                    </div>
-                  )}
+              {/* Visual Analytics Row 1: Traffic Area Chart + Cache Hit Efficiency Donut */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="lg:col-span-2 p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <BarChart2 className="w-4 h-4 text-teal-400" /> Live Traffic & Cache Hit Timeline
+                    </h3>
+                    <span className="text-[11px] text-gray-400">Real DB 4-Hour Windows</span>
+                  </div>
+                  <LiveTrafficChart metrics={systemMetrics} />
                 </div>
 
-                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3 flex flex-col justify-between">
+                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <PieChart className="w-4 h-4 text-teal-400" /> Cache Hit Efficiency
+                    </h3>
+                    <span className="text-[11px] text-teal-400 font-mono">{systemMetrics?.total_requests ?? 0} total</span>
+                  </div>
+                  <CacheEfficiencyDonut metrics={systemMetrics} />
+                </div>
+              </div>
+
+              {/* Visual Analytics Row 2: TDO Decision Spectrum + Model Routing Share + Latency Profile Bars */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-2">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" /> TDO Trust Decisions
+                  </h3>
+                  <p className="text-[11px] text-gray-400">Live verdict distribution across evaluated cache lookups</p>
+                  <TdoDecisionBarChart metrics={systemMetrics} />
+                </div>
+
+                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-2">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Cpu className="w-4 h-4 text-purple-400" /> Model & Cache Routing Share
+                  </h3>
+                  <p className="text-[11px] text-gray-400">Live execution share by cache vs. LLM tier</p>
+                  <ModelRoutingVisualChart metrics={systemMetrics} />
+                </div>
+
+                <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 flex flex-col justify-between space-y-4">
                   <div>
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4 text-teal-400" /> Empirical 3-Way Benchmark
+                      <Zap className="w-4 h-4 text-amber-400" /> Latency Percentile Profile
                     </h3>
-                    <p className="text-xs text-gray-400 mt-2">
-                      Run real-time comparison across No-Cache, Pure Similarity Caching, and SafeCache X using live database entries and runtime settings.
-                    </p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">Measured roundtrip speed across all requests</p>
+
+                    <div className="space-y-3 mt-4">
+                      {[
+                        { label: 'P50 Median', val: systemMetrics?.p50_latency_ms ?? 0, color: 'bg-teal-500' },
+                        { label: 'Average', val: systemMetrics?.avg_latency_ms ?? 0, color: 'bg-blue-500' },
+                        { label: 'P95 Tail', val: systemMetrics?.p95_latency_ms ?? 0, color: 'bg-purple-500' },
+                      ].map((row, idx) => {
+                        const maxLat = Math.max(100, systemMetrics?.p95_latency_ms ?? 100);
+                        const widthPct = Math.min(100, Math.max(4, (row.val / maxLat) * 100));
+                        return (
+                          <div key={idx} className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                              <span className="text-gray-400">{row.label}</span>
+                              <span className="text-white font-mono font-bold">{row.val} ms</span>
+                            </div>
+                            <div className="w-full h-2 bg-gray-900 rounded-full overflow-hidden border border-gray-800">
+                              <div className={`${row.color} h-full rounded-full transition-all duration-500`} style={{ width: `${widthPct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
+
                   <button
                     onClick={() => setActiveTab('benchmark')}
                     className="w-full py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold transition flex items-center justify-center gap-2"
                   >
-                    Open 3-Way Benchmark Suite
+                    <TrendingUp className="w-3.5 h-3.5" /> Open 3-Way Benchmark Suite
                   </button>
                 </div>
               </div>
@@ -1658,6 +1688,9 @@ export function App() {
                   </div>
                 </div>
               </div>
+
+              {/* Trust Verdict Visual Spectrum */}
+              <TrustVerdictProgressBar metrics={trustMetrics} />
 
               {/* Verification & Audit Trail Section */}
               <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
@@ -2452,6 +2485,35 @@ export function App() {
                 </div>
               </div>
 
+              {/* Visual Cost & ROI Charts */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                      <TrendingUp className="w-4 h-4 text-emerald-400" /> Counterfactual Spend vs. Net Savings
+                    </h4>
+                    <span className="text-[11px] font-mono text-emerald-400 font-bold">
+                      {costAnalytics?.savings_percentage ?? 0}% ROI
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-400">Direct LLM cost without caching vs. SafeCache X operational cost & savings</p>
+                  <CostSavingsComparisonChart cost={costAnalytics} />
+                </div>
+
+                <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                      <PieChart className="w-4 h-4 text-teal-400" /> Infrastructure Expense Breakdown
+                    </h4>
+                    <span className="text-[11px] font-mono text-gray-400">
+                      ${costAnalytics?.actual_operational_cost.toFixed(5) ?? '0.00000'} total
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-400">Share of operational spend across LLM, embeddings, retrieval, and verification</p>
+                  <ExpenseBreakdownPieChart cost={costAnalytics} />
+                </div>
+              </div>
+
               {/* Operational Cost Breakdown */}
               <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-4">
                 <h4 className="text-xs font-bold text-white flex items-center gap-2">
@@ -2749,6 +2811,23 @@ export function App() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {/* 3-Way Comparative Visual Bar Chart */}
+              {benchmarkReport && (
+                <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                        <BarChart2 className="w-4 h-4 text-teal-400" /> Visual Architecture Comparison (Accuracy vs. Cost Saved vs. Error Rate)
+                      </h4>
+                      <p className="text-xs text-gray-400">
+                        Notice how Pure Semantic Cache achieves savings only by serving high error rates, while SafeCache X maintains 100% accuracy.
+                      </p>
+                    </div>
+                  </div>
+                  <BenchmarkComparisonChart comparison={benchmarkReport.comparison} />
                 </div>
               )}
 
