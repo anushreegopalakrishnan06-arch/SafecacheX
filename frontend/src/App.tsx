@@ -1357,7 +1357,7 @@ export function App() {
                           </div>
                         </div>
 
-                        {queryResult.trace.rejection_reason && (
+                        {queryResult.trace.rejection_reason && queryResult.trace.tdo_decision !== 'SERVE' && (
                           <div className="p-2.5 rounded bg-red-950/40 border border-red-800/40 text-[11px] text-red-300 flex items-start gap-2">
                             <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                             <div>
