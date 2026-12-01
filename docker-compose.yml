@@ -22,7 +22,8 @@ services:
       - DEBUG=False
       - SECRET_KEY=${SECRET_KEY:-safecache_enterprise_production_secret_key_384bit}
       - DATABASE_URL=sqlite:////app/data/safecache.db
-      - CHROMA_PERSIST_DIRECTORY=/app/data/chroma
+      - CHROMA_PERSIST_DIR=/app/data/chroma
+      - REQUIRE_ADMIN_AUTH=True
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - SIMILARITY_STRONG_THRESHOLD=0.95
       - SIMILARITY_POTENTIAL_THRESHOLD=0.85
