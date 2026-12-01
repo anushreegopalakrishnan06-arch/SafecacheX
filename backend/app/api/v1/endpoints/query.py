@@ -154,7 +154,7 @@ def submit_query(
             # Step 6: Trust Decision Orchestrator (Module 6)
             decision, reason, _ = tdo.evaluate(processed, top_candidate, multi_dim_score)
             tdo_decision = decision
-            rejection_reason = reason
+            rejection_reason = None if decision == TrustDecision.SERVE else reason
 
             # Step 7: Wrong Cache Hit Detection (Module 7)
             wrong_hit_detector.record_decision(

@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 import logging
@@ -183,18 +184,48 @@ class LLMAnswerGenerator:
         )
 
     def _generate_fallback(self, query: str, context_chunks: List[ChunkRetrievalResult], routing: RoutingDecision) -> str:
-        """High-quality deterministic fallback when offline or if API key is not active."""
+        """Query-constraint-aware deterministic synthesis when external LLM is unavailable or quota-limited."""
         if context_chunks:
             top_chunk = context_chunks[0]
+            all_context = " ".join(c.content for c in context_chunks)
+            all_context_lower = all_context.lower()
+
+            # Check 1: Temporal / Year constraint mismatch between query and retrieved documents
+            query_years = set(re.findall(r"\b(?:19|20)\d{2}\b", query))
+            doc_years = set(re.findall(r"\b(?:19|20)\d{2}\b", all_context))
+            missing_years = {y for y in query_years if y not in doc_years}
+            if missing_years and doc_years:
+                return (
+                    f"The reference document '{top_chunk.document_title}' (v{top_chunk.document_version}) "
+                    f"only contains policy data for {', '.join(sorted(doc_years))} and does not specify "
+                    f"information or fees for {', '.join(sorted(missing_years))}."
+                )
+
+            # Check 2: Named Entity mismatch (e.g. querying Apollo Hospital when docs only cover Sunrise Hospital)
+            ignore_caps = {
+                "What", "When", "Where", "Which", "Who", "How", "Why", "Is", "Are", "Was", "Were",
+                "Can", "Could", "Does", "Do", "Did", "The", "For", "In", "On", "At", "To", "Of",
+                "Hospital", "Clinic", "Center", "Policy", "Fee", "Fees", "Plan", "Plans"
+            }
+            query_entities = [
+                w for w in re.findall(r"\b[A-Z][a-zA-Z0-9_-]{2,}\b", query)
+                if w not in ignore_caps
+            ]
+            missing_entities = [ent for ent in query_entities if ent.lower() not in all_context_lower]
+            if missing_entities:
+                return (
+                    f"The reference document '{top_chunk.document_title}' (v{top_chunk.document_version}) "
+                    f"does not contain records or policy details for '{', '.join(missing_entities)}'."
+                )
+
             return (
                 f"Based on verified source documentation '{top_chunk.document_title}' (v{top_chunk.document_version}): "
-                f"{top_chunk.content} "
-                f"[Synthesized via SafeCache X {routing.selected_model} Local Fallback Engine]"
+                f"{top_chunk.content}"
             )
 
         return (
-            f"SafeCache X generated response for '{query}' using {routing.selected_model}. "
-            f"Category: {routing.category.value}. Routing reason: {routing.reason}."
+            f"SafeCache X generated a response for '{query}' using {routing.selected_model} "
+            f"({routing.category.value} tier)."
         )
 
     def _calculate_cost(self, model_name: str, in_tokens: int, out_tokens: int, is_fallback: bool) -> float:
