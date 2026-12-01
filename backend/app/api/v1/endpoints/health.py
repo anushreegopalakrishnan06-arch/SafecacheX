@@ -33,7 +33,7 @@ def health_check(db: Session = Depends(get_db)):
         "status": "healthy" if "unhealthy" not in db_status else "degraded",
         "service": settings.PROJECT_NAME,
         "version": "1.0.0",
-        "phase": "Production Runtime (18 Active Modules)",
+        "phase": "Enterprise Middleware Active",
         "database": {
             "status": db_status,
             "engine": "sqlite" if "sqlite" in settings.DATABASE_URL else "postgresql"
