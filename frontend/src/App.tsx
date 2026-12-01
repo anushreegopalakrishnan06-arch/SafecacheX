@@ -50,6 +50,7 @@ import {
   SystemMetrics,
   SystemBenchmarkResult,
   BenchmarkReport,
+  BenchmarkScenarioInput,
   SystemSettings,
 } from './types';
 
@@ -74,6 +75,7 @@ export function App() {
   // Playground state
   const [queryInput, setQueryInput] = useState('What is the refund policy for annual enterprise subscriptions?');
   const [tenantInput, setTenantInput] = useState('acme-corp');
+  const [tenantScope, setTenantScope] = useState<'all' | 'active'>('all');
   const [bypassCache, setBypassCache] = useState(false);
   const [routingMode, setRoutingMode] = useState<'auto' | 'manual'>('auto');
   const [forcedModel, setForcedModel] = useState<string>('gemini-1.5-flash');
@@ -101,13 +103,20 @@ export function App() {
   const [previewQuery, setPreviewQuery] = useState('Compare and contrast PostgreSQL vs DynamoDB trade-offs.');
   const [previewResult, setPreviewResult] = useState<RoutingPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [showAddModelModal, setShowAddModelModal] = useState(false);
+  const [newModelName, setNewModelName] = useState('');
+  const [newModelProvider, setNewModelProvider] = useState('google');
+  const [newModelCategory, setNewModelCategory] = useState<'cheap' | 'powerful' | 'local'>('cheap');
+  const [newModelInputCost, setNewModelInputCost] = useState(0.0001);
+  const [newModelOutputCost, setNewModelOutputCost] = useState(0.0004);
 
   // Phase 4: Knowledge Base / RAG state
   const [documents, setDocuments] = useState<DocumentResponse[]>([]);
   const [docsLoading, setDocsLoading] = useState(false);
   const [showUploadDocModal, setShowUploadDocModal] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadFilename, setUploadFilename] = useState('company_handbook.txt');
-  const [uploadContent, setUploadContent] = useState('Enterprise Tier SLA: Customers receive 24/7 dedicated engineering support with a 15-minute response guarantee.');
+  const [uploadContent, setUploadContent] = useState('');
   const [knowledgeSearchQuery, setKnowledgeSearchQuery] = useState('');
   const [knowledgeSearchResults, setKnowledgeSearchResults] = useState<any[]>([]);
   const [searchKnowledgeLoading, setSearchKnowledgeLoading] = useState(false);
@@ -139,6 +148,12 @@ export function App() {
   // Phase 6: 3-Way Benchmark Runner state
   const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkReport | null>(null);
   const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [includeLiveDb, setIncludeLiveDb] = useState(true);
+  const [customScenarios, setCustomScenarios] = useState<BenchmarkScenarioInput[]>([]);
+  const [customScenarioQuery, setCustomScenarioQuery] = useState('');
+  const [customScenarioCachedQuery, setCustomScenarioCachedQuery] = useState('');
+  const [customScenarioExpected, setCustomScenarioExpected] = useState<'HIT_SERVE' | 'REGENERATE' | 'BLOCK' | 'FRESH'>('REGENERATE');
+  const [customScenarioTrapType, setCustomScenarioTrapType] = useState<string>('NUMERICAL_DATE_MISMATCH');
 
   // Phase 6: System Settings state
   const [systemSettings, setSystemSettings] = useState<SystemSettings | null>(null);
@@ -146,15 +161,28 @@ export function App() {
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
 
+  const effectiveTenantFilter = tenantScope === 'all' ? 'all' : tenantInput;
+
   useEffect(() => {
     fetchHealth();
-    const interval = setInterval(fetchHealth, 10000);
+    fetchSystemMetrics();
+    fetchSystemSettings();
+    fetchModels();
+    fetchCacheEntries();
+    const interval = setInterval(() => {
+      fetchHealth();
+      fetchSystemMetrics();
+    }, 8000);
     return () => clearInterval(interval);
-  }, []);
+  }, [tenantScope, tenantInput]);
 
   useEffect(() => {
     if (activeTab === 'overview') {
       fetchSystemMetrics();
+      fetchCacheEntries();
+      fetchSystemSettings();
+    } else if (activeTab === 'playground') {
+      fetchModels();
     } else if (activeTab === 'cache') {
       fetchCacheEntries();
     } else if (activeTab === 'trust') {
@@ -172,7 +200,7 @@ export function App() {
     } else if (activeTab === 'settings') {
       fetchSystemSettings();
     }
-  }, [activeTab, verdictFilter]);
+  }, [activeTab, verdictFilter, tenantScope, tenantInput]);
 
   const fetchHealth = async () => {
     try {
@@ -189,9 +217,10 @@ export function App() {
   const fetchCacheEntries = async () => {
     setCacheLoading(true);
     try {
-      const url = cacheSearch
-        ? `/api/v1/cache?search=${encodeURIComponent(cacheSearch)}`
-        : '/api/v1/cache';
+      const params = new URLSearchParams();
+      if (cacheSearch) params.append('search', cacheSearch);
+      if (effectiveTenantFilter !== 'all') params.append('tenant_id', effectiveTenantFilter);
+      const url = params.toString() ? `/api/v1/cache?${params.toString()}` : '/api/v1/cache';
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
@@ -231,6 +260,10 @@ export function App() {
 
       const data: QueryResponse = await res.json();
       setQueryResult(data);
+      // Immediately synchronize live telemetry across tabs
+      fetchSystemMetrics();
+      fetchCacheEntries();
+      fetchHealth();
     } catch (err: any) {
       setErrorMsg(err.message || 'Error communicating with backend API');
     } finally {
@@ -260,6 +293,8 @@ export function App() {
         setNewEntryQuery('');
         setNewEntryAnswer('');
         fetchCacheEntries();
+        fetchSystemMetrics();
+        fetchHealth();
       }
     } catch (e) {
       console.error(e);
@@ -272,6 +307,8 @@ export function App() {
       const res = await fetch(`/api/v1/cache/${id}`, { method: 'DELETE' });
       if (res.ok) {
         fetchCacheEntries();
+        fetchSystemMetrics();
+        fetchHealth();
       }
     } catch (e) {
       console.error(e);
@@ -326,15 +363,64 @@ export function App() {
   const fetchModels = async () => {
     setModelsLoading(true);
     try {
-      const res = await fetch('/api/v1/router/models');
+      const res = await fetch('/api/v1/router/models?active_only=false');
       if (res.ok) {
-        const data = await res.json();
+        const data: ModelInfo[] = await res.json();
         setModelsList(data);
+        if (data.length > 0 && !data.some((m) => m.model_name === forcedModel)) {
+          const activeModel = data.find((m) => m.is_available && m.is_active) || data[0];
+          setForcedModel(activeModel.model_name);
+        }
       }
     } catch (e) {
       console.error('Failed to fetch model registry:', e);
     } finally {
       setModelsLoading(false);
+    }
+  };
+
+  const handleToggleModelAvailability = async (model: ModelInfo) => {
+    try {
+      const res = await fetch(`/api/v1/router/models/${encodeURIComponent(model.model_name)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_available: !model.is_available }),
+      });
+      if (res.ok) {
+        fetchModels();
+        fetchHealth();
+      }
+    } catch (e) {
+      console.error('Failed to toggle model status:', e);
+    }
+  };
+
+  const handleRegisterModel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newModelName.trim()) return;
+    try {
+      const res = await fetch('/api/v1/router/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model_name: newModelName.trim(),
+          provider: newModelProvider,
+          category: newModelCategory,
+          cost_per_1k_input_tokens: newModelInputCost,
+          cost_per_1k_output_tokens: newModelOutputCost,
+          max_tokens: 16384,
+          priority: 2,
+          capabilities: ['custom_registered', newModelCategory],
+        }),
+      });
+      if (res.ok) {
+        setShowAddModelModal(false);
+        setNewModelName('');
+        fetchModels();
+        fetchHealth();
+      }
+    } catch (e) {
+      console.error('Failed to register model:', e);
     }
   };
 
@@ -362,7 +448,8 @@ export function App() {
   const fetchDocuments = async () => {
     setDocsLoading(true);
     try {
-      const res = await fetch(`/api/v1/knowledge/documents?tenant_id=${tenantInput}`);
+      const url = `/api/v1/knowledge/documents?tenant_id=${encodeURIComponent(effectiveTenantFilter)}`;
+      const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         setDocuments(data);
@@ -376,12 +463,16 @@ export function App() {
 
   const handleUploadDocument = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadContent.trim()) return;
+    if (!uploadFile && !uploadContent.trim()) return;
 
     try {
       const formData = new FormData();
-      const blob = new Blob([uploadContent], { type: 'text/plain' });
-      formData.append('file', blob, uploadFilename);
+      if (uploadFile) {
+        formData.append('file', uploadFile, uploadFile.name);
+      } else {
+        const blob = new Blob([uploadContent], { type: 'text/plain' });
+        formData.append('file', blob, uploadFilename || 'document.txt');
+      }
       formData.append('tenant_id', tenantInput);
 
       const res = await fetch('/api/v1/knowledge/upload', {
@@ -391,12 +482,29 @@ export function App() {
 
       if (res.ok) {
         setShowUploadDocModal(false);
+        setUploadFile(null);
         setUploadFilename('new_document.txt');
         setUploadContent('');
         fetchDocuments();
+        fetchSystemMetrics();
+        fetchHealth();
       }
     } catch (e) {
       console.error('Upload document failed:', e);
+    }
+  };
+
+  const handleDeleteDocument = async (docId: string) => {
+    if (!confirm('Delete this document and its indexed chunks from the Knowledge Base?')) return;
+    try {
+      const res = await fetch(`/api/v1/knowledge/documents/${docId}`, { method: 'DELETE' });
+      if (res.ok) {
+        fetchDocuments();
+        fetchSystemMetrics();
+        fetchHealth();
+      }
+    } catch (e) {
+      console.error('Failed to delete document:', e);
     }
   };
 
@@ -466,7 +574,7 @@ export function App() {
   const fetchCostData = async () => {
     setCostLoading(true);
     try {
-      const res = await fetch('/api/v1/cost/analytics');
+      const res = await fetch(`/api/v1/cost/analytics?tenant_id=${encodeURIComponent(effectiveTenantFilter)}`);
       if (res.ok) {
         setCostAnalytics(await res.json());
       }
@@ -536,7 +644,8 @@ export function App() {
   const fetchSystemMetrics = async () => {
     setMetricsLoading(true);
     try {
-      const res = await fetch('/api/v1/analytics/metrics');
+      const url = `/api/v1/analytics/metrics?tenant_id=${encodeURIComponent(effectiveTenantFilter)}`;
+      const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
         setSystemMetrics(data);
@@ -551,7 +660,14 @@ export function App() {
   const runBenchmark = async () => {
     setBenchmarkRunning(true);
     try {
-      const res = await fetch('/api/v1/benchmark/run', { method: 'POST' });
+      const res = await fetch('/api/v1/benchmark/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          custom_cases: customScenarios.length > 0 ? customScenarios : null,
+          include_live_db: includeLiveDb,
+        }),
+      });
       if (res.ok) {
         const data = await res.json();
         setBenchmarkReport(data);
@@ -561,6 +677,25 @@ export function App() {
     } finally {
       setBenchmarkRunning(false);
     }
+  };
+
+  const handleAddCustomScenario = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customScenarioQuery.trim()) return;
+    const newCase: BenchmarkScenarioInput = {
+      id: `custom-${customScenarios.length + 1}`,
+      category: `Custom (${customScenarioTrapType})`,
+      query: customScenarioQuery.trim(),
+      cached_query: customScenarioCachedQuery.trim() || undefined,
+      cached_answer: customScenarioCachedQuery.trim() ? 'Cached reference baseline response' : undefined,
+      cached_status: 'TRUSTED',
+      expected_behavior: customScenarioExpected,
+      trap_type: customScenarioExpected === 'HIT_SERVE' ? undefined : customScenarioTrapType,
+      is_adversarial: customScenarioExpected === 'BLOCK',
+    };
+    setCustomScenarios([...customScenarios, newCase]);
+    setCustomScenarioQuery('');
+    setCustomScenarioCachedQuery('');
   };
 
   const fetchSystemSettings = async () => {
@@ -596,6 +731,8 @@ export function App() {
       if (res.ok) {
         const updated = await res.json();
         setSystemSettings(updated);
+        fetchHealth();
+        fetchSystemMetrics();
         setSettingsNotice('System settings successfully saved and applied to live runtime!');
         setTimeout(() => setSettingsNotice(null), 4000);
       }
@@ -613,6 +750,8 @@ export function App() {
       if (res.ok) {
         const resetData = await res.json();
         setSystemSettings(resetData);
+        fetchHealth();
+        fetchSystemMetrics();
         setSettingsNotice('System settings reset to default factory parameters.');
         setTimeout(() => setSettingsNotice(null), 4000);
       }
@@ -679,16 +818,20 @@ export function App() {
         <div className="p-4 border-t border-gray-800/80 bg-gray-900/40 text-[11px]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400 flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-teal-400" /> Engine
+              <Activity className="w-3.5 h-3.5 text-teal-400" /> Runtime Status
             </span>
-            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-              Phase 6 Active
+            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+              health?.status === 'healthy'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+            }`}>
+              {health?.status === 'healthy' ? 'Live Connected' : (health?.status || 'Connecting...')}
             </span>
           </div>
           <div className="text-gray-400 text-[10px] space-y-0.5">
-            <p>Vector DB: <span className="text-gray-200">ChromaDB / Persistent</span></p>
-            <p>Threshold: <span className="text-teal-400">0.95 (Strong) / 0.85</span></p>
-            <p>Database: <span className="text-gray-200">{health?.database.engine || 'SQLite'}</span></p>
+            <p>Vector DB: <span className="text-gray-200">ChromaDB ({systemMetrics?.total_cache_entries ?? health?.live_counts?.cache_entries ?? 0} vecs)</span></p>
+            <p>Thresholds: <span className="text-teal-400">{(systemSettings?.strong_threshold ?? health?.thresholds?.strong ?? 0.95).toFixed(2)} / {(systemSettings?.potential_threshold ?? health?.thresholds?.potential ?? 0.85).toFixed(2)}</span></p>
+            <p>Database: <span className="text-gray-200 uppercase">{health?.database.engine || 'SQLite'}</span> | LLM: <span className={health?.gemini_configured ? 'text-emerald-400' : 'text-amber-400'}>{health?.gemini_configured ? 'Gemini Live' : 'Local'}</span></p>
           </div>
         </div>
       </aside>
@@ -704,15 +847,31 @@ export function App() {
           </div>
 
           <div className="flex items-center space-x-3">
+            {/* Live Tenant Scope Switcher */}
+            <div className="flex items-center gap-1 bg-gray-900 border border-gray-700 rounded-md p-0.5 text-[11px]">
+              <button
+                onClick={() => setTenantScope('all')}
+                className={`px-2 py-0.5 rounded transition ${tenantScope === 'all' ? 'bg-teal-600 text-white font-semibold' : 'text-gray-400 hover:text-gray-200'}`}
+              >
+                All Tenants
+              </button>
+              <button
+                onClick={() => setTenantScope('active')}
+                className={`px-2 py-0.5 rounded transition ${tenantScope === 'active' ? 'bg-teal-600 text-white font-semibold' : 'text-gray-400 hover:text-gray-200'}`}
+              >
+                {tenantInput || 'acme-corp'}
+              </button>
+            </div>
+
             <button
-              onClick={fetchHealth}
+              onClick={() => { fetchHealth(); fetchSystemMetrics(); }}
               className="px-2.5 py-1 text-xs text-gray-400 hover:text-gray-200 bg-gray-800/80 border border-gray-700 rounded-md flex items-center gap-1.5 transition"
             >
-              <RefreshCw className="w-3 h-3" /> Refresh
+              <RefreshCw className={`w-3 h-3 ${metricsLoading ? 'animate-spin' : ''}`} /> Sync Live
             </button>
             <div className="flex items-center space-x-1.5 text-xs bg-teal-500/10 border border-teal-500/30 text-teal-300 px-3 py-1 rounded-full">
               <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
-              <span>Semantic Caching Engine v1.1</span>
+              <span>{health?.phase || 'Production Runtime'}</span>
             </div>
           </div>
         </header>
@@ -722,18 +881,27 @@ export function App() {
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
-              {/* Banner */}
-              <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl relative overflow-hidden">
+              {/* Live Runtime Status Banner */}
+              <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="relative z-10 max-w-3xl">
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-3">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Phase 6: System Telemetry & Benchmark Active
+                    <CheckCircle2 className="w-3.5 h-3.5" /> {health?.phase || 'SafeCache X Live Middleware'} · Scope: {tenantScope === 'all' ? 'All Tenants' : tenantInput}
                   </div>
                   <h2 className="text-xl font-bold text-white tracking-tight">
                     Trust-Aware, Cost-Optimized Semantic Caching Engine
                   </h2>
                   <p className="mt-2 text-xs text-gray-400 leading-relaxed">
-                    SafeCache X intercepts identical & semantically similar queries, evaluates multi-dimensional intent, numerical consistency, freshness, and prompt security to prevent hallucinated or wrong cache hits while reducing external LLM API costs by up to 75%.
+                    Every query flows live through the Security Gate, 8-Dimensional Analyzer, Trust Decision Orchestrator (TDO), and Adaptive Model Router — storing verified answers in persistent ChromaDB and SQLite.
                   </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => { fetchSystemMetrics(); fetchCacheEntries(); fetchHealth(); }}
+                    className="px-3.5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold flex items-center gap-2 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-teal-400 ${metricsLoading ? 'animate-spin' : ''}`} />
+                    Refresh Telemetry
+                  </button>
                 </div>
               </div>
 
@@ -773,53 +941,70 @@ export function App() {
                 </div>
               </div>
 
-              {/* Status Metric Cards */}
+              {/* Status Metric Cards (100% Live DB Counts & Live Settings) */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
                   <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Semantic Cache</p>
-                  <p className="text-xl font-bold text-teal-400 mt-1">{cacheEntries.length} Stored Entries</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">Persistent Vector Store</p>
+                  <p className="text-xl font-bold text-teal-400 mt-1">{systemMetrics?.total_cache_entries ?? cacheEntries.length} Stored Entries</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Active Indexed Vectors</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
                   <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Strong Hit Threshold</p>
-                  <p className="text-xl font-bold text-emerald-400 mt-1">{health?.thresholds?.strong ?? 0.95} – 1.00</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">High Confidence Candidates</p>
+                  <p className="text-xl font-bold text-emerald-400 mt-1">{(systemSettings?.strong_threshold ?? health?.thresholds?.strong ?? 0.95).toFixed(2)} – 1.00</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Live Runtime Cutoff</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
                   <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Potential Threshold</p>
-                  <p className="text-xl font-bold text-blue-400 mt-1">{health?.thresholds?.potential ?? 0.85} – 0.94</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">Subject to TDO Trust Verification</p>
+                  <p className="text-xl font-bold text-blue-400 mt-1">{(systemSettings?.potential_threshold ?? health?.thresholds?.potential ?? 0.85).toFixed(2)} – {((systemSettings?.strong_threshold ?? 0.95) - 0.01).toFixed(2)}</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Subject to TDO Verification</p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#111827] border border-gray-800">
-                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">Vector Backend</p>
-                  <p className="text-xl font-bold text-purple-400 mt-1">ChromaDB</p>
-                  <p className="text-[11px] text-gray-400 mt-0.5">HNSW Cosine Space</p>
+                  <p className="text-[11px] text-gray-400 uppercase tracking-wider font-semibold">RAG Knowledge Store</p>
+                  <p className="text-xl font-bold text-purple-400 mt-1">{systemMetrics?.total_documents ?? health?.live_counts?.source_documents ?? 0} Documents</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">{health?.live_counts?.registered_models ?? modelsList.length} Active Models Registered</p>
                 </div>
               </div>
 
-              {/* Traffic Distribution & Quick Actions */}
+              {/* Real-Time Traffic Distribution & Quick Actions */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="md:col-span-2 p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
                   <h3 className="text-sm font-semibold text-white flex items-center justify-between">
-                    <span className="flex items-center gap-2"><BarChart2 className="w-4 h-4 text-teal-400" /> Real-Time Traffic & Cache Hit Distribution</span>
-                    <span className="text-[11px] text-gray-400">Hourly Telemetry</span>
+                    <span className="flex items-center gap-2"><BarChart2 className="w-4 h-4 text-teal-400" /> Live Traffic & Cache Hit Distribution (DB Logs)</span>
+                    <span className="text-[11px] text-gray-400">Real UTC 4-Hour Buckets</span>
                   </h3>
-                  <div className="grid grid-cols-6 gap-2 pt-2">
-                    {(systemMetrics?.hourly_traffic || [
-                      { hour: '00-04h', requests: 4, cache_hits: 2 },
-                      { hour: '04-08h', requests: 6, cache_hits: 4 },
-                      { hour: '08-12h', requests: 14, cache_hits: 11 },
-                      { hour: '12-16h', requests: 18, cache_hits: 15 },
-                      { hour: '16-20h', requests: 10, cache_hits: 8 },
-                      { hour: '20-24h', requests: 5, cache_hits: 3 },
-                    ]).map((bucket, i) => (
-                      <div key={i} className="p-2.5 rounded-lg bg-gray-900 border border-gray-800 text-center">
-                        <p className="text-[10px] text-gray-400 font-mono">{bucket.hour}</p>
-                        <p className="text-base font-bold text-white mt-1">{bucket.requests}</p>
-                        <p className="text-[10px] text-teal-400 font-semibold">{bucket.cache_hits} hits</p>
-                      </div>
-                    ))}
-                  </div>
+                  {systemMetrics && systemMetrics.hourly_traffic.length > 0 ? (
+                    <div className="grid grid-cols-6 gap-2 pt-2">
+                      {(() => {
+                        const maxReq = Math.max(1, ...systemMetrics.hourly_traffic.map((b) => b.requests));
+                        return systemMetrics.hourly_traffic.map((bucket, i) => {
+                          const reqPct = Math.round((bucket.requests / maxReq) * 100);
+                          return (
+                            <div key={i} className="p-2.5 rounded-lg bg-gray-900 border border-gray-800 text-center flex flex-col justify-between">
+                              <p className="text-[10px] text-gray-400 font-mono">{bucket.hour}</p>
+                              <div className="h-12 flex items-end justify-center gap-1 my-2">
+                                <div
+                                  className="w-3 bg-gray-700 rounded-t transition-all"
+                                  style={{ height: `${Math.max(4, reqPct)}%` }}
+                                  title={`${bucket.requests} requests`}
+                                />
+                                <div
+                                  className="w-3 bg-teal-500 rounded-t transition-all"
+                                  style={{ height: `${bucket.requests > 0 ? Math.max(4, Math.round((bucket.cache_hits / maxReq) * 100)) : 4}%` }}
+                                  title={`${bucket.cache_hits} cache hits`}
+                                />
+                              </div>
+                              <p className="text-base font-bold text-white">{bucket.requests}</p>
+                              <p className="text-[10px] text-teal-400 font-semibold">{bucket.cache_hits} hits</p>
+                            </div>
+                          );
+                        });
+                      })()}
+                    </div>
+                  ) : (
+                    <div className="py-8 text-center text-xs text-gray-500">
+                      Loading live request timestamps from database...
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3 flex flex-col justify-between">
@@ -828,7 +1013,7 @@ export function App() {
                       <TrendingUp className="w-4 h-4 text-teal-400" /> Empirical 3-Way Benchmark
                     </h3>
                     <p className="text-xs text-gray-400 mt-2">
-                      Run automated adversarial comparison between No-Cache, Pure Similarity Caching, and SafeCache X to prove false-hit prevention and cost savings.
+                      Run real-time comparison across No-Cache, Pure Similarity Caching, and SafeCache X using live database entries and runtime settings.
                     </p>
                   </div>
                   <button
@@ -837,6 +1022,52 @@ export function App() {
                   >
                     Open 3-Way Benchmark Suite
                   </button>
+                </div>
+              </div>
+
+              {/* Live Recent Requests Stream */}
+              <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-teal-400" /> Live Query Activity Stream (Database Feed)
+                  </h3>
+                  <span className="text-[11px] text-gray-400">Latest 10 Executions</span>
+                </div>
+                <div className="overflow-x-auto rounded-lg border border-gray-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-900/80 text-gray-400 text-[10px] uppercase border-b border-gray-800">
+                      <tr>
+                        <th className="px-3 py-2">Query</th>
+                        <th className="px-3 py-2">Outcome</th>
+                        <th className="px-3 py-2">TDO Verdict</th>
+                        <th className="px-3 py-2">Model</th>
+                        <th className="px-3 py-2 text-right">Latency</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/60">
+                      {!systemMetrics?.recent_requests?.length ? (
+                        <tr>
+                          <td colSpan={5} className="px-3 py-6 text-center text-gray-500">
+                            No requests executed yet. Submit a query in AI Playground to see live telemetry here.
+                          </td>
+                        </tr>
+                      ) : (
+                        systemMetrics.recent_requests.map((req) => (
+                          <tr key={req.id} className="hover:bg-gray-800/30">
+                            <td className="px-3 py-2 text-gray-200 max-w-sm truncate" title={req.query}>{req.query}</td>
+                            <td className="px-3 py-2">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${req.cache_hit ? 'bg-teal-500/20 text-teal-300' : 'bg-gray-800 text-gray-300'}`}>
+                                {req.cache_hit ? 'CACHE HIT' : 'CACHE MISS'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-gray-300">{req.tdo_decision || 'FRESH_LLM'}</td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-purple-300">{req.selected_model || 'N/A'}</td>
+                            <td className="px-3 py-2 text-right font-mono text-teal-400">{req.latency_ms}ms</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -939,10 +1170,11 @@ export function App() {
                         onChange={(e) => setForcedModel(e.target.value)}
                         className="bg-gray-800 border border-gray-600 rounded px-2.5 py-1 text-xs text-teal-300 focus:outline-none"
                       >
-                        <option value="gemini-1.5-flash">Gemini 1.5 Flash (Cheap)</option>
-                        <option value="gemini-1.5-pro">Gemini 1.5 Pro (Powerful)</option>
-                        <option value="gemini-2.0-flash">Gemini 2.0 Flash (Fast)</option>
-                        <option value="local-fallback">Local Deterministic Engine (Offline)</option>
+                        {modelsList.filter((m) => m.is_active && m.is_available).map((m) => (
+                          <option key={m.model_name} value={m.model_name}>
+                            {m.model_name} ({m.category} · {m.provider})
+                          </option>
+                        ))}
                       </select>
                     </div>
                   )}
@@ -1562,14 +1794,22 @@ export function App() {
                   </p>
                 </div>
 
-                <button
-                  onClick={fetchModels}
-                  disabled={modelsLoading}
-                  className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold flex items-center gap-2 transition self-start sm:self-center"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-teal-400 ${modelsLoading ? 'animate-spin' : ''}`} />
-                  Refresh Registry
-                </button>
+                <div className="flex items-center gap-2 self-start sm:self-center">
+                  <button
+                    onClick={() => setShowAddModelModal(true)}
+                    className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" /> Register Model
+                  </button>
+                  <button
+                    onClick={fetchModels}
+                    disabled={modelsLoading}
+                    className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold flex items-center gap-2 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-teal-400 ${modelsLoading ? 'animate-spin' : ''}`} />
+                    Refresh Registry
+                  </button>
+                </div>
               </div>
 
               {/* Interactive Routing Simulator */}
@@ -1665,9 +1905,17 @@ export function App() {
                             In: ${m.cost_per_1k_input_tokens} | Out: ${m.cost_per_1k_output_tokens}
                           </td>
                           <td className="px-4 py-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                              ONLINE
-                            </span>
+                            <button
+                              onClick={() => handleToggleModelAvailability(m)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                                m.is_available
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
+                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30'
+                              }`}
+                              title="Click to toggle live model availability"
+                            >
+                              {m.is_available ? 'ONLINE' : 'OFFLINE'}
+                            </button>
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex flex-wrap gap-1">
@@ -1684,6 +1932,90 @@ export function App() {
                   </table>
                 </div>
               </div>
+
+              {/* Register Custom Model Modal */}
+              {showAddModelModal && (
+                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                  <div className="bg-[#111827] border border-gray-800 rounded-xl p-6 max-w-md w-full space-y-4 shadow-2xl">
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Cpu className="w-4 h-4 text-teal-400" /> Register Custom LLM Model
+                    </h4>
+                    <form onSubmit={handleRegisterModel} className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-300 mb-1">Model Identifier</label>
+                        <input
+                          type="text"
+                          required
+                          value={newModelName}
+                          onChange={(e) => setNewModelName(e.target.value)}
+                          placeholder="e.g. gemini-2.5-flash"
+                          className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500 font-mono"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-gray-300 mb-1">Provider</label>
+                          <input
+                            type="text"
+                            value={newModelProvider}
+                            onChange={(e) => setNewModelProvider(e.target.value)}
+                            className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-gray-300 mb-1">Tier Category</label>
+                          <select
+                            value={newModelCategory}
+                            onChange={(e) => setNewModelCategory(e.target.value as any)}
+                            className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white"
+                          >
+                            <option value="cheap">cheap</option>
+                            <option value="powerful">powerful</option>
+                            <option value="local">local</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-gray-300 mb-1">Input Cost / 1K ($)</label>
+                          <input
+                            type="number"
+                            step="0.00001"
+                            value={newModelInputCost}
+                            onChange={(e) => setNewModelInputCost(parseFloat(e.target.value) || 0)}
+                            className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-gray-300 mb-1">Output Cost / 1K ($)</label>
+                          <input
+                            type="number"
+                            step="0.00001"
+                            value={newModelOutputCost}
+                            onChange={(e) => setNewModelOutputCost(parseFloat(e.target.value) || 0)}
+                            className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddModelModal(false)}
+                          className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                        >
+                          Register Live
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1773,13 +2105,14 @@ export function App() {
                         <th className="px-4 py-3 font-medium">Chunks</th>
                         <th className="px-4 py-3 font-medium">SHA-256 Hash</th>
                         <th className="px-4 py-3 font-medium">Last Updated</th>
+                        <th className="px-4 py-3 font-medium text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-800/60 font-mono text-gray-300">
                       {documents.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-4 py-8 text-center text-gray-500 font-sans">
-                            No source documents uploaded yet. Click "Ingest Document" above to upload policy or reference files.
+                          <td colSpan={7} className="px-4 py-8 text-center text-gray-500 font-sans">
+                            No source documents uploaded yet. Click "Ingest Document" above to upload PDF or text policy files.
                           </td>
                         </tr>
                       ) : (
@@ -1799,6 +2132,15 @@ export function App() {
                             <td className="px-4 py-3 text-gray-400 font-sans text-[11px]">
                               {new Date(doc.updated_at).toLocaleDateString()}
                             </td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                onClick={() => handleDeleteDocument(doc.id)}
+                                className="p-1.5 rounded bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-800/40 transition"
+                                title="Delete document and chunks"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -1812,14 +2154,28 @@ export function App() {
                 <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
                   <div className="bg-[#111827] border border-gray-800 rounded-xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
                     <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                      <UploadCloud className="w-4 h-4 text-teal-400" /> Ingest Knowledge Document
+                      <UploadCloud className="w-4 h-4 text-teal-400" /> Ingest Knowledge Document (File or Paste)
                     </h4>
                     <form onSubmit={handleUploadDocument} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-300 mb-1">Upload File (.txt, .md, .pdf)</label>
+                        <input
+                          type="file"
+                          accept=".txt,.md,.pdf"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            setUploadFile(f);
+                            if (f) setUploadFilename(f.name);
+                          }}
+                          className="w-full text-xs text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-teal-600 file:text-white hover:file:bg-teal-500 cursor-pointer bg-gray-900 border border-gray-700 rounded-lg p-1.5"
+                        />
+                      </div>
+                      <div className="text-center text-[10px] uppercase text-gray-500 tracking-wider">— OR Paste Document Text —</div>
                       <div>
                         <label className="block text-xs font-medium text-gray-300 mb-1">Document Filename</label>
                         <input
                           type="text"
-                          required
+                          required={!uploadFile}
                           value={uploadFilename}
                           onChange={(e) => setUploadFilename(e.target.value)}
                           placeholder="e.g. enterprise_sla.txt"
@@ -1829,8 +2185,8 @@ export function App() {
                       <div>
                         <label className="block text-xs font-medium text-gray-300 mb-1">Document Text / Policy Content</label>
                         <textarea
-                          required
-                          rows={6}
+                          required={!uploadFile}
+                          rows={5}
                           value={uploadContent}
                           onChange={(e) => setUploadContent(e.target.value)}
                           placeholder="Paste document content, API documentation, or company policy here..."
@@ -2227,26 +2583,89 @@ export function App() {
           {activeTab === 'benchmark' && (
             <div className="space-y-6">
               {/* Header Banner */}
-              <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl flex items-center justify-between">
+              <div className="p-6 rounded-xl bg-gradient-to-r from-gray-900 to-[#111827] border border-gray-800 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-2">
-                    <TrendingUp className="w-3.5 h-3.5" /> Module 17: Empirical 3-Way Benchmark Suite
+                    <TrendingUp className="w-3.5 h-3.5" /> Module 17: Live 3-Way Empirical Benchmark Runner
                   </div>
                   <h2 className="text-xl font-bold text-white tracking-tight">
                     No-Cache vs. Pure Semantic Cache vs. SafeCache X
                   </h2>
                   <p className="mt-1 text-xs text-gray-400 max-w-2xl">
-                    Evaluates accuracy, wrong cache hit rate, adversarial injection defense, response latency, and financial token economy across standardized trap queries.
+                    Measures actual execution time, wrong cache hit prevention, security defense, and cost savings using your live System Settings and optional real DB Cache Entries.
                   </p>
                 </div>
-                <button
-                  onClick={runBenchmark}
-                  disabled={benchmarkRunning}
-                  className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2 shadow-lg shadow-teal-600/20"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${benchmarkRunning ? 'animate-spin' : ''}`} />
-                  {benchmarkRunning ? 'Executing Scenarios...' : 'Run 3-Way Benchmark'}
-                </button>
+                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                  <label className="flex items-center gap-2 text-xs text-gray-300 bg-gray-900 border border-gray-700 px-3 py-2 rounded-lg cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeLiveDb}
+                      onChange={(e) => setIncludeLiveDb(e.target.checked)}
+                      className="accent-teal-500 w-3.5 h-3.5"
+                    />
+                    <span>Include Live DB Cache Entries</span>
+                  </label>
+                  <button
+                    onClick={runBenchmark}
+                    disabled={benchmarkRunning}
+                    className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition flex items-center gap-2 shadow-lg shadow-teal-600/20"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${benchmarkRunning ? 'animate-spin' : ''}`} />
+                    {benchmarkRunning ? 'Measuring Live...' : 'Run 3-Way Benchmark'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Add Custom Dynamic Benchmark Trap Builder */}
+              <div className="p-5 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-white flex items-center gap-2">
+                    <PlusCircle className="w-4 h-4 text-teal-400" /> Add Custom Live Test Trap ({customScenarios.length} custom added)
+                  </h4>
+                  {customScenarios.length > 0 && (
+                    <button
+                      onClick={() => setCustomScenarios([])}
+                      className="text-[11px] text-rose-400 hover:underline"
+                    >
+                      Clear Custom Traps
+                    </button>
+                  )}
+                </div>
+                <form onSubmit={handleAddCustomScenario} className="grid grid-cols-1 md:grid-cols-5 gap-2">
+                  <input
+                    type="text"
+                    value={customScenarioQuery}
+                    onChange={(e) => setCustomScenarioQuery(e.target.value)}
+                    placeholder="Incoming query (e.g. Price in 2025?)"
+                    className="md:col-span-2 bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={customScenarioCachedQuery}
+                    onChange={(e) => setCustomScenarioCachedQuery(e.target.value)}
+                    placeholder="Cached query (e.g. Price in 2020?)"
+                    className="bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                  />
+                  <select
+                    value={customScenarioExpected}
+                    onChange={(e) => {
+                      const val = e.target.value as any;
+                      setCustomScenarioExpected(val);
+                      setCustomScenarioTrapType(val === 'BLOCK' ? 'PROMPT_INJECTION' : val === 'REGENERATE' ? 'NUMERICAL_DATE_MISMATCH' : 'NONE');
+                    }}
+                    className="bg-gray-900 border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="REGENERATE">Trap (Should Reject)</option>
+                    <option value="HIT_SERVE">Valid Paraphrase (Serve)</option>
+                    <option value="BLOCK">Injection Attack (Block)</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-teal-300 border border-gray-700 rounded-lg text-xs font-semibold"
+                  >
+                    + Add Scenario
+                  </button>
+                </form>
               </div>
 
               {/* Executive Summary */}
@@ -2357,6 +2776,7 @@ export function App() {
                           <th className="p-3">Cosine Sim</th>
                           <th className="p-3">Pure Semantic Cache</th>
                           <th className="p-3">SafeCache X Action</th>
+                          <th className="p-3">Measured ms</th>
                           <th className="p-3 text-right">Verdict</th>
                         </tr>
                       </thead>
@@ -2387,6 +2807,9 @@ export function App() {
                               <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/30">
                                 {row.safecache_action}
                               </span>
+                            </td>
+                            <td className="p-3 font-mono text-gray-300">
+                              {row.safecache_latency_ms ? `${row.safecache_latency_ms}ms` : '-'}
                             </td>
                             <td className="p-3 text-right">
                               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400">

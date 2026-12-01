@@ -64,6 +64,13 @@ export interface SystemHealth {
     potential: number;
     weak: number;
   };
+  live_counts?: {
+    cache_entries: number;
+    source_documents: number;
+    total_requests: number;
+    registered_models: number;
+  };
+  gemini_configured?: boolean;
 }
 
 export interface TrustMetrics {
@@ -188,9 +195,35 @@ export interface SystemMetrics {
   security_threats_blocked: number;
   total_tokens_saved: number;
   total_cost_saved_usd: number;
+  total_cache_entries: number;
+  total_documents: number;
   model_routing_distribution: Record<string, number>;
   decision_distribution: Record<string, number>;
   hourly_traffic: Array<{ hour: string; requests: number; cache_hits: number }>;
+  recent_requests: Array<{
+    id: string;
+    tenant_id: string;
+    query: string;
+    cache_hit: boolean;
+    similarity_score?: number | null;
+    tdo_decision?: string | null;
+    selected_model?: string | null;
+    latency_ms: number;
+    estimated_cost: number;
+    created_at?: string | null;
+  }>;
+}
+
+export interface BenchmarkScenarioInput {
+  id?: string;
+  query: string;
+  cached_query?: string;
+  cached_answer?: string;
+  cached_status?: string;
+  category: string;
+  expected_behavior: string;
+  trap_type?: string;
+  is_adversarial?: boolean;
 }
 
 export interface SystemBenchmarkResult {
@@ -211,6 +244,7 @@ export interface BenchmarkReport {
   benchmark_id: string;
   timestamp: string;
   dataset_size: number;
+  live_entries_included?: number;
   comparison: SystemBenchmarkResult[];
   item_results: Array<{
     test_id: string;
@@ -221,6 +255,7 @@ export interface BenchmarkReport {
     pure_cache_outcome: string;
     safecache_action: string;
     safecache_outcome: string;
+    safecache_latency_ms?: number;
   }>;
   executive_summary: string;
 }
