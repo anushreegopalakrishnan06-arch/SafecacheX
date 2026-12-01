@@ -36,11 +36,11 @@ app = FastAPI(
 # Gateway Middleware
 app.add_middleware(GatewayLoggingMiddleware)
 
-# CORS Middleware
+# CORS Middleware (supports external chatbot widgets and client apps)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.BACKEND_CORS_ORIGINS or ["*"],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

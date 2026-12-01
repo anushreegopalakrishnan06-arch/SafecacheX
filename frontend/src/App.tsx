@@ -34,6 +34,10 @@ import {
   BarChart2,
   PieChart,
   ShieldAlert,
+  Plug,
+  Copy,
+  Check,
+  MessageSquare,
 } from 'lucide-react';
 import {
   QueryResponse,
@@ -79,7 +83,7 @@ interface CacheEntryItem {
 }
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<'overview' | 'playground' | 'cache' | 'trust' | 'models' | 'knowledge' | 'security' | 'cost' | 'benchmark' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'playground' | 'cache' | 'trust' | 'models' | 'knowledge' | 'security' | 'cost' | 'benchmark' | 'connect' | 'settings'>('overview');
   const [health, setHealth] = useState<SystemHealth | null>(null);
 
   // Playground & Workspace state
@@ -173,6 +177,61 @@ export function App() {
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+
+  // Chatbot Integration Hub state
+  const [connectMode, setConnectMode] = useState<'widget' | 'openai' | 'rest'>('widget');
+  const [connectApiBase, setConnectApiBase] = useState('http://localhost:8000');
+  const [connectBotTitle, setConnectBotTitle] = useState('AI Support Assistant');
+  const [connectRestLang, setConnectRestLang] = useState<'python' | 'javascript' | 'curl'>('python');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [connectTesting, setConnectTesting] = useState(false);
+  const [connectTestResult, setConnectTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const integrationTenant = tenantScope !== 'all' ? tenantScope : (tenantInput || 'default-tenant');
+  const cleanApiBase = (connectApiBase || 'http://localhost:8000').replace(/\/+$/, '');
+
+  const handleCopySnippet = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch (e) {
+      console.error('Copy failed:', e);
+    }
+  };
+
+  const handleTestIntegration = async () => {
+    setConnectTesting(true);
+    setConnectTestResult(null);
+    try {
+      const res = await fetch('/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Tenant-ID': integrationTenant,
+        },
+        body: JSON.stringify({
+          model: 'auto',
+          tenant_id: integrationTenant,
+          messages: [{ role: 'user', content: 'Hello, verify active policy knowledge for this workspace.' }],
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.choices?.[0]?.message?.content) {
+        const trace = data.safecache_trace || {};
+        setConnectTestResult({
+          ok: true,
+          text: `Connected (${integrationTenant}) · Verdict: ${trace.grounding_verdict || 'VERIFIED'} · Cache Hit: ${Boolean(trace.cache_hit)} · ${Math.round(trace.latency_ms || 0)} ms`,
+        });
+      } else {
+        setConnectTestResult({ ok: false, text: data?.detail || 'Endpoint verification failed.' });
+      }
+    } catch (err: any) {
+      setConnectTestResult({ ok: false, text: err?.message || 'Unable to reach SafeCache X endpoint.' });
+    } finally {
+      setConnectTesting(false);
+    }
+  };
 
   const effectiveTenantFilter = tenantScope;
 
@@ -845,6 +904,7 @@ export function App() {
               { id: 'security', label: 'Security Center', icon: Lock },
               { id: 'cost', label: 'Cost Analytics', icon: DollarSign },
               { id: 'benchmark', label: '3-Way Benchmark', icon: TrendingUp },
+              { id: 'connect', label: 'Connect Chatbot', icon: Plug },
               { id: 'settings', label: 'System Settings', icon: Settings },
             ].map((item) => {
               const Icon = item.icon;
@@ -2969,6 +3029,331 @@ export function App() {
               )}
             </div>
           )}
+
+          {/* CONNECT CHATBOT / INTEGRATION HUB */}
+          {activeTab === 'connect' && (() => {
+            const widgetCode = `<script\n  src="${cleanApiBase}/api/v1/widget.js"\n  data-api="${cleanApiBase}"\n  data-tenant="${integrationTenant}"\n  data-title="${connectBotTitle}"\n></script>`;
+
+            const openaiPythonCode = `from openai import OpenAI
+
+client = OpenAI(
+    base_url="${cleanApiBase}/api/v1",
+    api_key="safecache-gateway",
+    default_headers={"X-Tenant-ID": "${integrationTenant}"}
+)
+
+response = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": "What is the consultation fee for 2025?"}]
+)
+
+print(response.choices[0].message.content)`;
+
+            const openaiJsCode = `import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "${cleanApiBase}/api/v1",
+  apiKey: "safecache-gateway",
+  defaultHeaders: { "X-Tenant-ID": "${integrationTenant}" }
+});
+
+const res = await client.chat.completions.create({
+  model: "auto",
+  messages: [{ role: "user", content: "What is the consultation fee for 2025?" }]
+});
+
+console.log(res.choices[0].message.content);`;
+
+            const restSnippets: Record<'python' | 'javascript' | 'curl', string> = {
+              python: `import requests
+
+res = requests.post(
+    "${cleanApiBase}/api/v1/query",
+    json={
+        "query": "What is the consultation fee for 2025?",
+        "tenant_id": "${integrationTenant}",
+        "routing_mode": "auto"
+    }
+)
+data = res.json()
+print("Answer:", data["answer"])
+print("Cache Hit:", data["trace"]["cache_hit"])`,
+              javascript: `const res = await fetch("${cleanApiBase}/api/v1/query", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    query: userQuestion,
+    tenant_id: "${integrationTenant}",
+    routing_mode: "auto"
+  })
+});
+const data = await res.json();
+console.log(data.answer, data.trace.cache_hit);`,
+              curl: `curl -X POST "${cleanApiBase}/api/v1/query" \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"What is the consultation fee for 2025?","tenant_id":"${integrationTenant}","routing_mode":"auto"}'`,
+            };
+
+            const uploadSnippet = `curl -X POST "${cleanApiBase}/api/v1/knowledge/upload" \\
+  -F "tenant_id=${integrationTenant}" \\
+  -F "file=@your_policy_document.pdf"`;
+
+            return (
+              <div className="space-y-6">
+                {/* Header */}
+                <div className="p-6 rounded-xl bg-gradient-to-r from-[#0f172a] via-[#111827] to-[#0f1f24] border border-gray-800 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-teal-500/20 border border-teal-500/40 text-teal-300 text-xs font-semibold mb-2">
+                      <Plug className="w-3.5 h-3.5" /> External Chatbot & Product Integration
+                    </div>
+                    <h2 className="text-xl font-bold text-white tracking-tight">
+                      Connect Any Website Chatbot or App in 60 Seconds
+                    </h2>
+                    <p className="mt-1 text-xs text-gray-400 max-w-2xl">
+                      Plug any existing chatbot or external product into SafeCache X using a 1-line embeddable web widget, drop-in OpenAI-compatible SDK routing, or direct REST API calls — with isolated tenant cache, trust verification, and security shields active out of the box.
+                    </p>
+                  </div>
+
+                  <button
+                    onClick={handleTestIntegration}
+                    disabled={connectTesting}
+                    className="px-4 py-2 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold flex items-center gap-2 transition self-start lg:self-center shrink-0"
+                  >
+                    {connectTesting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />}
+                    {connectTesting ? 'Testing Gateway...' : 'Test Live Gateway'}
+                  </button>
+                </div>
+
+                {connectTestResult && (
+                  <div className={`p-3.5 rounded-lg border text-xs flex items-center gap-2 ${
+                    connectTestResult.ok
+                      ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-300'
+                      : 'bg-rose-950/30 border-rose-500/40 text-rose-300'
+                  }`}>
+                    {connectTestResult.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+                    <span>{connectTestResult.text}</span>
+                  </div>
+                )}
+
+                {/* Configuration Controls */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-5 rounded-xl bg-[#111827] border border-gray-800">
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-400 mb-1.5">
+                      Target Workspace / Tenant ID
+                    </label>
+                    <input
+                      type="text"
+                      value={integrationTenant}
+                      onChange={(e) => {
+                        setTenantScope(e.target.value || 'default-tenant');
+                        setTenantInput(e.target.value || 'default-tenant');
+                      }}
+                      placeholder="e.g. hospital"
+                      className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-teal-300 font-mono focus:outline-none focus:border-teal-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-400 mb-1.5">
+                      SafeCache X Server URL
+                    </label>
+                    <input
+                      type="text"
+                      value={connectApiBase}
+                      onChange={(e) => setConnectApiBase(e.target.value)}
+                      placeholder="http://localhost:8000"
+                      className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-teal-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-400 mb-1.5">
+                      Widget Chatbot Title
+                    </label>
+                    <input
+                      type="text"
+                      value={connectBotTitle}
+                      onChange={(e) => setConnectBotTitle(e.target.value)}
+                      placeholder="AI Support Assistant"
+                      className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Quick Mode Switcher */}
+                <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap gap-2 bg-gray-900 p-1 rounded-lg border border-gray-800 text-xs">
+                      <button
+                        onClick={() => setConnectMode('widget')}
+                        className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition ${
+                          connectMode === 'widget' ? 'bg-teal-600 text-white' : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" /> 1-Line Website Widget
+                      </button>
+                      <button
+                        onClick={() => setConnectMode('openai')}
+                        className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition ${
+                          connectMode === 'openai' ? 'bg-teal-600 text-white' : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        <Terminal className="w-3.5 h-3.5" /> OpenAI SDK Drop-In
+                      </button>
+                      <button
+                        onClick={() => setConnectMode('rest')}
+                        className={`px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition ${
+                          connectMode === 'rest' ? 'bg-teal-600 text-white' : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Direct REST API
+                      </button>
+                    </div>
+
+                    <a
+                      href={`${cleanApiBase}/api/v1/docs`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs text-teal-400 hover:text-teal-300 flex items-center gap-1 font-medium"
+                    >
+                      Interactive API Docs <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+
+                  {/* Option 1: 1-Line Widget */}
+                  {connectMode === 'widget' && (
+                    <div className="space-y-3">
+                      <p className="text-xs text-gray-300">
+                        Paste this single HTML tag before <code className="text-teal-300">&lt;/body&gt;</code> on any website (React, Next.js, WordPress, plain HTML) to add a floating chatbot powered by workspace <strong className="text-teal-300">{integrationTenant}</strong>:
+                      </p>
+                      <div className="relative rounded-lg bg-gray-950 border border-gray-800 p-4 font-mono text-xs text-emerald-300 overflow-x-auto">
+                        <button
+                          onClick={() => handleCopySnippet('widget', widgetCode)}
+                          className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 text-[11px] flex items-center gap-1 font-sans"
+                        >
+                          {copiedKey === 'widget' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedKey === 'widget' ? 'Copied' : 'Copy'}
+                        </button>
+                        <pre className="pr-20">{widgetCode}</pre>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Option 2: OpenAI SDK Drop-in */}
+                  {connectMode === 'openai' && (
+                    <div className="space-y-4">
+                      <p className="text-xs text-gray-300">
+                        For existing chatbots built with the standard OpenAI SDK, point <code className="text-teal-300">base_url</code> to <code className="text-teal-300">{cleanApiBase}/api/v1</code> and pass <code className="text-teal-300">X-Tenant-ID: {integrationTenant}</code>. Zero architectural rewrite needed.
+                      </p>
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="relative rounded-lg bg-gray-950 border border-gray-800 p-4 font-mono text-[11px] text-teal-200 overflow-x-auto">
+                          <div className="flex items-center justify-between mb-2 font-sans text-[11px] text-gray-400">
+                            <span>Python</span>
+                            <button
+                              onClick={() => handleCopySnippet('oai-py', openaiPythonCode)}
+                              className="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 flex items-center gap-1"
+                            >
+                              {copiedKey === 'oai-py' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                              {copiedKey === 'oai-py' ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                          <pre>{openaiPythonCode}</pre>
+                        </div>
+
+                        <div className="relative rounded-lg bg-gray-950 border border-gray-800 p-4 font-mono text-[11px] text-teal-200 overflow-x-auto">
+                          <div className="flex items-center justify-between mb-2 font-sans text-[11px] text-gray-400">
+                            <span>JavaScript / Node.js</span>
+                            <button
+                              onClick={() => handleCopySnippet('oai-js', openaiJsCode)}
+                              className="px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 flex items-center gap-1"
+                            >
+                              {copiedKey === 'oai-js' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                              {copiedKey === 'oai-js' ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                          <pre>{openaiJsCode}</pre>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Option 3: Direct REST API */}
+                  {connectMode === 'rest' && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs text-gray-300">
+                          Call the full SafeCache X pipeline directly and read both <code className="text-teal-300">answer</code> and verification metadata from <code className="text-teal-300">trace</code>:
+                        </p>
+                        <div className="flex gap-1 bg-gray-900 p-1 rounded border border-gray-800 text-[11px]">
+                          {(['python', 'javascript', 'curl'] as const).map((lang) => (
+                            <button
+                              key={lang}
+                              onClick={() => setConnectRestLang(lang)}
+                              className={`px-2 py-0.5 rounded capitalize ${
+                                connectRestLang === lang ? 'bg-gray-700 text-white font-semibold' : 'text-gray-400'
+                              }`}
+                            >
+                              {lang}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="relative rounded-lg bg-gray-950 border border-gray-800 p-4 font-mono text-xs text-teal-200 overflow-x-auto">
+                        <button
+                          onClick={() => handleCopySnippet(`rest-${connectRestLang}`, restSnippets[connectRestLang])}
+                          className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 text-[11px] flex items-center gap-1 font-sans"
+                        >
+                          {copiedKey === `rest-${connectRestLang}` ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedKey === `rest-${connectRestLang}` ? 'Copied' : 'Copy'}
+                        </button>
+                        <pre className="pr-20">{restSnippets[connectRestLang]}</pre>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Integration Guidelines & Knowledge Sync */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <BookOpen className="w-4 h-4 text-teal-400" /> Step-by-Step Onboarding Guidelines
+                    </h3>
+                    <ol className="space-y-2.5 text-xs text-gray-300 list-decimal list-inside">
+                      <li>
+                        <strong className="text-white">Create a Workspace:</strong> Click <code className="text-teal-300">+ New</code> in the top Workspace bar (e.g. <code className="text-teal-300">hospital</code>, <code className="text-teal-300">shop-support</code>) so each product has isolated cache and documents.
+                      </li>
+                      <li>
+                        <strong className="text-white">Upload Domain Knowledge:</strong> Add PDF/TXT/Markdown policy files in the <strong>Knowledge Base</strong> tab (or via <code className="text-teal-300">POST /api/v1/knowledge/upload</code>).
+                      </li>
+                      <li>
+                        <strong className="text-white">Connect Your Chatbot:</strong> Use the <strong>1-Line Widget</strong> for any site, or point an existing bot&apos;s <code className="text-teal-300">base_url</code> to <code className="text-teal-300">{cleanApiBase}/api/v1</code>.
+                      </li>
+                      <li>
+                        <strong className="text-white">Monitor &amp; Tune Live:</strong> Inspect cache hits, blocked mismatches, security alerts, and API savings live by filtering the dashboard to your workspace.
+                      </li>
+                    </ol>
+                  </div>
+
+                  <div className="p-6 rounded-xl bg-[#111827] border border-gray-800 space-y-3">
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <UploadCloud className="w-4 h-4 text-teal-400" /> Programmatic Document Sync
+                    </h3>
+                    <p className="text-xs text-gray-400">
+                      Automatically push updated policy documents from another backend or CI job so outdated cache entries invalidate immediately:
+                    </p>
+                    <div className="relative rounded-lg bg-gray-950 border border-gray-800 p-4 font-mono text-[11px] text-amber-200 overflow-x-auto">
+                      <button
+                        onClick={() => handleCopySnippet('upload-cli', uploadSnippet)}
+                        className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 text-[11px] flex items-center gap-1 font-sans"
+                      >
+                        {copiedKey === 'upload-cli' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedKey === 'upload-cli' ? 'Copied' : 'Copy'}
+                      </button>
+                      <pre className="pr-20">{uploadSnippet}</pre>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* TAB 10: SYSTEM SETTINGS & RUNTIME CONFIGURATION */}
           {activeTab === 'settings' && (

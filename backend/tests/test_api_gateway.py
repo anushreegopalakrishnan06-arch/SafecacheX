@@ -80,3 +80,28 @@ def test_query_pipeline_execution(client):
     assert trace["latency_ms"] >= 0
     assert trace["token_usage"]["total_tokens"] > 0
     assert data["source"] in ["cache_miss", "semantic_cache", "foundation_pipeline"] or data["source"].startswith("llm_")
+
+
+def test_chatbot_integration_endpoints(client):
+    # 1. OpenAI-compatible chat/completions gateway
+    chat_res = client.post(
+        "/api/v1/chat/completions",
+        headers={"X-Tenant-ID": "test-tenant-1"},
+        json={
+            "model": "auto",
+            "messages": [{"role": "user", "content": "Hello bot"}],
+        },
+    )
+    assert chat_res.status_code == 200
+    chat_data = chat_res.json()
+    assert chat_data["object"] == "chat.completion"
+    assert len(chat_data["choices"]) == 1
+    assert chat_data["choices"][0]["message"]["role"] == "assistant"
+    assert chat_data["safecache_trace"]["tenant_id"] == "test-tenant-1"
+
+    # 2. Embeddable website widget script
+    widget_res = client.get("/api/v1/widget.js?tenant=hospital&title=HospitalBot")
+    assert widget_res.status_code == 200
+    assert "application/javascript" in widget_res.headers.get("content-type", "")
+    assert "hospital" in widget_res.text
+    assert "/api/v1/query" in widget_res.text
