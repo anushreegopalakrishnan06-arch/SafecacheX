@@ -5,7 +5,7 @@ from typing import Tuple, Optional, Dict, Any, List
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func, desc
 
-from app.models.entities import SecurityEvent, CacheEntry
+from app.models.entities import SecurityEvent, CacheEntry, Tenant
 from app.schemas.security import SecurityMetrics
 
 logger = logging.getLogger("safecache.cache_security")
@@ -113,7 +113,9 @@ class CacheSecurityEngine:
         """Computes live security statistics and threat block rates."""
         query = select(SecurityEvent)
         if tenant_id and tenant_id != "all":
-            query = query.where(SecurityEvent.tenant_id == tenant_id)
+            t = db.query(Tenant).filter((Tenant.id == tenant_id) | (Tenant.name == tenant_id)).first()
+            resolved = t.id if t else tenant_id
+            query = query.where(SecurityEvent.tenant_id.in_([resolved, tenant_id]))
 
         events = db.execute(query).scalars().all()
         total = len(events)
@@ -142,7 +144,9 @@ class CacheSecurityEngine:
     ) -> List[SecurityEvent]:
         query = select(SecurityEvent).order_by(desc(SecurityEvent.created_at)).limit(limit)
         if tenant_id and tenant_id != "all":
-            query = query.where(SecurityEvent.tenant_id == tenant_id)
+            t = db.query(Tenant).filter((Tenant.id == tenant_id) | (Tenant.name == tenant_id)).first()
+            resolved = t.id if t else tenant_id
+            query = query.where(SecurityEvent.tenant_id.in_([resolved, tenant_id]))
         return list(db.execute(query).scalars().all())
 
 

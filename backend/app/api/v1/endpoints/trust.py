@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
 from app.core.database import get_db
-from app.models.entities import VerificationLog, User
+from app.models.entities import VerificationLog, User, RequestLog, Tenant
 from app.services.trust.wrong_hit_detector import wrong_hit_detector
 from app.services.trust.tdo import tdo
 from app.services.gateway.auth_service import get_optional_user
@@ -14,12 +14,11 @@ router = APIRouter()
 
 @router.get("/metrics", summary="Retrieve Trust & Wrong Cache Hit Detection Metrics")
 def get_trust_metrics(
-    tenant_id: Optional[str] = "default-tenant",
+    tenant_id: Optional[str] = Query(None, description="Optional tenant ID/name; omit or 'all' for global"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
 ):
-    eff_tenant = tenant_id or (user.tenant_id if user else "default-tenant")
-    return wrong_hit_detector.get_metrics(db, tenant_id=eff_tenant)
+    return wrong_hit_detector.get_metrics(db, tenant_id=tenant_id)
 
 
 @router.get("/logs", summary="Retrieve Verification and Rejection History")
@@ -27,9 +26,16 @@ def get_verification_logs(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     verdict: Optional[str] = None,
+    tenant_id: Optional[str] = Query(None, description="Optional tenant ID/name; omit or 'all' for global"),
     db: Session = Depends(get_db),
 ):
     query = select(VerificationLog)
+    if tenant_id and tenant_id != "all":
+        t = db.query(Tenant).filter((Tenant.id == tenant_id) | (Tenant.name == tenant_id)).first()
+        resolved = t.id if t else tenant_id
+        query = query.join(
+            RequestLog, VerificationLog.request_id == RequestLog.id, isouter=True
+        ).where(RequestLog.tenant_id == resolved)
     if verdict:
         query = query.where(VerificationLog.verdict == verdict)
 

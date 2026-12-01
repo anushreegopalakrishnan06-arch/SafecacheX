@@ -4,7 +4,7 @@ from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 
-from app.models.entities import VerificationLog, CacheEntry, RequestLog
+from app.models.entities import VerificationLog, CacheEntry, RequestLog, Tenant
 from app.schemas.query import TrustDecision, MultiDimScore
 from app.schemas.cache import CacheCandidate
 
@@ -67,8 +67,16 @@ class WrongCacheHitDetector:
         """
         Calculates live trust and wrong cache detection statistics directly from DB.
         """
-        # Query verification logs
+        resolved_tenant = None
+        if tenant_id and tenant_id != "all":
+            t = db.query(Tenant).filter((Tenant.id == tenant_id) | (Tenant.name == tenant_id)).first()
+            resolved_tenant = t.id if t else tenant_id
+
         query = select(VerificationLog)
+        if resolved_tenant:
+            query = query.join(
+                RequestLog, VerificationLog.request_id == RequestLog.id, isouter=True
+            ).where(RequestLog.tenant_id == resolved_tenant)
         logs = db.execute(query).scalars().all()
 
         total_evaluated = len(logs)
@@ -85,8 +93,8 @@ class WrongCacheHitDetector:
 
         # Total cache entries
         c_query = select(func.count(CacheEntry.id)).where(CacheEntry.is_active == True)
-        if tenant_id:
-            c_query = c_query.where(CacheEntry.tenant_id == tenant_id)
+        if resolved_tenant:
+            c_query = c_query.where(CacheEntry.tenant_id == resolved_tenant)
         total_cache_entries = db.execute(c_query).scalar() or 0
 
         return {

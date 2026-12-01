@@ -1,13 +1,24 @@
 import pytest
 from starlette.testclient import TestClient
 from app.main import app
-from app.core.database import init_db
+from app.core.database import init_db, SessionLocal
+from app.models.entities import CacheEntry
+from app.services.cache.vector_store import vector_store
 
 
 @pytest.fixture(scope="session", autouse=True)
 def initialize_database():
-    """Initializes tables once before running API tests."""
+    """Initializes tables once before running API tests and cleans test-tenant-1 cache."""
     init_db()
+    db = SessionLocal()
+    try:
+        entries = db.query(CacheEntry).filter(CacheEntry.tenant_id == "test-tenant-1").all()
+        for entry in entries:
+            vector_store.delete(entry.vector_id)
+        db.query(CacheEntry).filter(CacheEntry.tenant_id == "test-tenant-1").delete()
+        db.commit()
+    finally:
+        db.close()
 
 
 @pytest.fixture
