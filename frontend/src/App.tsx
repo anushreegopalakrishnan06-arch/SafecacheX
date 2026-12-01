@@ -189,11 +189,13 @@ export function App({ adminEmail, onLogout }: AppProps = {}) {
 
   // Chatbot Integration Hub state
   const [connectMode, setConnectMode] = useState<'widget' | 'openai' | 'rest'>('widget');
-  const [connectApiBase, setConnectApiBase] = useState(() =>
-    typeof window !== 'undefined' && window.location.port !== '5173'
+  const [connectApiBase, setConnectApiBase] = useState(() => {
+    const envBase = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+    if (envBase) return envBase;
+    return typeof window !== 'undefined' && window.location.port !== '5173'
       ? window.location.origin
-      : 'http://localhost:8000'
-  );
+      : 'http://localhost:8000';
+  });
   const [connectBotTitle, setConnectBotTitle] = useState('AI Support Assistant');
   const [connectRestLang, setConnectRestLang] = useState<'python' | 'javascript' | 'curl'>('python');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);

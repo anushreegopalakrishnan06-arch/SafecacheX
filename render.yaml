@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: safecachex-backend
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: REQUIRE_ADMIN_AUTH
+        value: "True"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        value: sqlite:///./safecache.db
+      - key: CHROMA_PERSIST_DIR
+        value: ./chroma_db

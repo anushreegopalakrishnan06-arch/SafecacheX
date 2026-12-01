@@ -2,19 +2,27 @@ import React, { useEffect, useState } from 'react';
 import { ShieldCheck, Lock, Mail, KeyRound, AlertTriangle, RefreshCw, UserPlus } from 'lucide-react';
 
 const TOKEN_STORAGE_KEY = 'safecache_admin_token';
+const ENV_API_BASE = (
+  ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '')
+).replace(/\/+$/, '');
 
 interface AuthGateProps {
   children: (props: { adminEmail: string | null; onLogout: () => void }) => React.ReactNode;
 }
 
-// Install once so all dashboard API requests carry the active admin JWT automatically
+// Install once so all dashboard API requests carry the active admin JWT and support split Vercel + Render origins
 let fetchWrapped = false;
 function installApiAuthFetch(onUnauthorized: () => void) {
   if (fetchWrapped || typeof window === 'undefined') return;
   fetchWrapped = true;
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const urlStr = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+    const rawUrl = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+    const rewrittenInput =
+      ENV_API_BASE && rawUrl.startsWith('/api/') && typeof input === 'string'
+        ? `${ENV_API_BASE}${rawUrl}`
+        : input;
+    const urlStr = typeof rewrittenInput === 'string' ? rewrittenInput : rawUrl;
     const isApiCall = urlStr.startsWith('/api/') || urlStr.includes('/api/v1/');
     const token = localStorage.getItem(TOKEN_STORAGE_KEY);
 
@@ -27,7 +35,7 @@ function installApiAuthFetch(onUnauthorized: () => void) {
       finalInit = { ...init, headers };
     }
 
-    const res = await originalFetch(input, finalInit);
+    const res = await originalFetch(rewrittenInput, finalInit);
     if (
       res.status === 401 &&
       isApiCall &&

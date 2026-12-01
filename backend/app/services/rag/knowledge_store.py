@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
 
 import pypdf
-import chromadb
 from app.core.config import settings
 from app.models.entities import SourceDocument, DocumentVersion, CacheEntry
 from app.schemas.rag import ChunkRetrievalResult, DocumentResponse
@@ -40,6 +39,7 @@ class KnowledgeStore:
 
     def _init_chroma(self):
         try:
+            import chromadb
             self._chroma_client = chromadb.PersistentClient(path=self.persist_directory)
             self._chroma_collection = self._chroma_client.get_or_create_collection(
                 name=self.collection_name,
