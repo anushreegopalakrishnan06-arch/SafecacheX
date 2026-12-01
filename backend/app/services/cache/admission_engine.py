@@ -66,8 +66,10 @@ class CacheAdmissionEngine:
         # Rule 3: Do not admit out-of-scope / missing-record / unavailable fallback disclaimers into cache
         disclaimer_phrases = (
             "does not specify",
+            "do not specify",
             "does not contain records",
             "no records for",
+            "no records or policy details",
             "unable to generate a verified answer",
             "temporarily unavailable",
         )

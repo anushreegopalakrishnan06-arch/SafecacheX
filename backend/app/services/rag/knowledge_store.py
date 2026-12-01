@@ -111,7 +111,12 @@ class KnowledgeStore:
 
             if end >= len(cleaned):
                 break
-            start = max(start + 1, end - overlap)
+            next_start = max(start + 1, end - overlap)
+            if next_start < len(cleaned) and cleaned[next_start - 1] != " ":
+                space_pos = cleaned.find(" ", next_start)
+                if space_pos != -1 and space_pos + 1 < end:
+                    next_start = space_pos + 1
+            start = next_start
 
         return chunks
 

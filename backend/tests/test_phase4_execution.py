@@ -281,3 +281,43 @@ def test_router_and_knowledge_endpoints(client):
     upload_data = res_upload.json()
     assert upload_data["title"] == "privacy_policy.txt"
     assert upload_data["current_version"] == 1
+
+
+def test_readable_fallback_answer_synthesis():
+    """
+    Ensures grounded fallback answers extract only the relevant section in a clean user-readable format
+    without dumping raw filenames or unrelated document sections.
+    """
+    from app.services.llm.generator import llm_generator
+    from app.schemas.rag import ChunkRetrievalResult
+    from app.schemas.router import RoutingDecision
+
+    chunk = ChunkRetrievalResult(
+        chunk_id="chk_hosp_1",
+        document_id="doc_hosp",
+        document_title="hospital_policy_2025.txt",
+        document_version=1,
+        document_hash="hash1",
+        content=(
+            "1. EMERGENCY & OPD HOURS: Emergency operates 24/7. "
+            "2. CONSULTATION & REGISTRATION FEES (2025): "
+            "- General Physician OPD consultation fee is $50 (or INR 800). "
+            "- Specialist consultation fee is $100 (or INR 1,500)."
+        ),
+        similarity_score=0.91,
+    )
+    routing = RoutingDecision(
+        selected_model="gemini-1.5-flash",
+        category=ModelCategory.CHEAP,
+        provider="google",
+        reason="Test",
+        complexity_score=0.2,
+        estimated_cost=0.0001,
+    )
+
+    ans = llm_generator._generate_fallback("What is the consultation fee in 2025?", [chunk], routing)
+    assert "hospital_policy_2025.txt" not in ans
+    assert "Based on verified source documentation" not in ans
+    assert "EMERGENCY & OPD HOURS" not in ans
+    assert "$50" in ans
+    assert "\n• " in ans

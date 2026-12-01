@@ -176,17 +176,18 @@ class LLMAnswerGenerator:
         )
 
         return (
-            f"You are SafeCache X AI Middleware. Answer the user query based STRICTLY on the verified context documents below. "
-            f"Do not hallucinate facts not present in the source documents. If the context does not contain the answer, state that clearly.\n\n"
-            f"Context Documents:\n{context_str}\n\n"
+            "You are SafeCache X AI Assistant. Answer the user query clearly, concisely, and in a user-readable format "
+            "(short direct sentences or bullet points) based STRICTLY on the reference context below. "
+            "Do NOT include internal filenames, document version tags, or raw system headers in your reply. "
+            "If the context does not contain the answer, state that clearly.\n\n"
+            f"Context:\n{context_str}\n\n"
             f"User Query: {query}\n\n"
-            f"Grounded Answer:"
+            "Answer:"
         )
 
     def _generate_fallback(self, query: str, context_chunks: List[ChunkRetrievalResult], routing: RoutingDecision) -> str:
-        """Query-constraint-aware deterministic synthesis when external LLM is unavailable or quota-limited."""
+        """Query-constraint-aware readable synthesis when external LLM is unavailable or quota-limited."""
         if context_chunks:
-            top_chunk = context_chunks[0]
             all_context = " ".join(c.content for c in context_chunks)
             all_context_lower = all_context.lower()
 
@@ -196,9 +197,8 @@ class LLMAnswerGenerator:
             missing_years = {y for y in query_years if y not in doc_years}
             if missing_years and doc_years:
                 return (
-                    f"The reference document '{top_chunk.document_title}' (v{top_chunk.document_version}) "
-                    f"only contains policy data for {', '.join(sorted(doc_years))} and does not specify "
-                    f"information or fees for {', '.join(sorted(missing_years))}."
+                    f"Available records cover {', '.join(sorted(doc_years))} only and do not specify "
+                    f"policy details or fees for {', '.join(sorted(missing_years))}."
                 )
 
             # Check 2: Named Entity mismatch (e.g. querying Apollo Hospital when docs only cover Sunrise Hospital)
@@ -213,20 +213,123 @@ class LLMAnswerGenerator:
             ]
             missing_entities = [ent for ent in query_entities if ent.lower() not in all_context_lower]
             if missing_entities:
-                return (
-                    f"The reference document '{top_chunk.document_title}' (v{top_chunk.document_version}) "
-                    f"does not contain records or policy details for '{', '.join(missing_entities)}'."
-                )
+                return f"No records or policy details were found for {', '.join(missing_entities)}."
 
-            return (
-                f"Based on verified source documentation '{top_chunk.document_title}' (v{top_chunk.document_version}): "
-                f"{top_chunk.content}"
-            )
+            return self._format_readable_answer(query, context_chunks)
 
         return (
             "Unable to generate a verified answer: no relevant documents were found in the knowledge base "
             "for this tenant, and the external AI provider is temporarily unavailable."
         )
+
+    def _merge_document_chunks(self, chunks: List[ChunkRetrievalResult]) -> List[str]:
+        """Merges overlapping chunks from the same document in index order to avoid mid-section splits."""
+        by_doc: Dict[str, List[ChunkRetrievalResult]] = {}
+        for c in chunks:
+            key = c.document_id or c.document_title or "default"
+            by_doc.setdefault(key, []).append(c)
+
+        merged_blocks: List[str] = []
+        for group in by_doc.values():
+            group_sorted = sorted(group, key=lambda c: int((c.metadata or {}).get("chunk_index", 0)))
+            acc = group_sorted[0].content.strip()
+            for nxt in group_sorted[1:]:
+                nxt_text = nxt.content.strip()
+                # Check if consecutive chunks overlap cleanly by matching a 30+ char boundary prefix
+                probe = nxt_text[:40]
+                pos = acc.rfind(probe) if len(probe) >= 15 else -1
+                if pos != -1:
+                    acc = acc[:pos] + nxt_text
+                else:
+                    merged_blocks.append(acc)
+                    acc = nxt_text
+            if acc:
+                merged_blocks.append(acc)
+        return merged_blocks
+
+    def _format_readable_answer(self, query: str, context_chunks: List[ChunkRetrievalResult]) -> str:
+        """Extracts the most relevant section from retrieved chunks and formats it cleanly for end users."""
+        raw_texts = self._merge_document_chunks([c for c in context_chunks if c.content and c.content.strip()])
+        if not raw_texts:
+            return ""
+
+        # Extract query topic keywords (excluding common question scaffolding)
+        stopwords = {
+            "what", "when", "where", "which", "who", "how", "why", "is", "are", "was", "were",
+            "can", "could", "does", "do", "did", "the", "a", "an", "for", "in", "on", "at", "to",
+            "of", "by", "from", "with", "and", "or", "if", "policy", "tell", "me", "give", "about",
+        }
+        q_tokens = [
+            t for t in re.findall(r"[a-zA-Z0-9]+", query.lower())
+            if len(t) > 1 and t not in stopwords
+        ]
+
+        candidates: List[str] = []
+        for cleaned in raw_texts:
+            sections = re.split(r"(?=\b\d+\.\s+[A-Z][A-Z0-9\s&/,()-]{2,}:)", cleaned)
+            for sec in sections:
+                s = sec.strip()
+                if not s:
+                    continue
+                # Drop standalone all-caps title banner before section 1
+                if re.match(r"^[A-Z0-9\s&\-()/]+$", s) and len(sections) > 1:
+                    continue
+                # Trim leading sentence fragment only when chunk starts lowercase and has another section/sentence
+                if s[0].islower():
+                    m_start = re.search(r"(?:\b\d+\.\s+[A-Z]|(?<=[.!?])\s+[A-Z])", s)
+                    if m_start:
+                        s = s[m_start.start():].strip()
+                candidates.append(s)
+
+        if not candidates:
+            candidates = raw_texts
+
+        def score_segment(seg: str) -> float:
+            seg_l = seg.lower()
+            if not q_tokens:
+                return 0.0
+            hits = sum(2.0 if re.search(rf"\b{re.escape(tok)}\b", seg_l) else (1.0 if tok in seg_l else 0.0) for tok in q_tokens)
+            return hits / max(1, len(q_tokens))
+
+        best = max(candidates, key=score_segment)
+
+        # If chosen numbered section is still very long with unrelated subsections or lacks headings, refine
+        if len(best) > 650 and not re.match(r"^\d+\.\s+[A-Z]", best):
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", best) if s.strip()]
+            if len(sentences) > 2:
+                scored_sents = sorted(
+                    enumerate(sentences),
+                    key=lambda item: score_segment(item[1]),
+                    reverse=True,
+                )
+                top_idxs = sorted(idx for idx, _ in scored_sents[:2])
+                best = " ".join(sentences[i] for i in top_idxs)
+
+        return self._beautify_text(best)
+
+    def _beautify_text(self, text: str) -> str:
+        """Converts raw numbered headings and inline dashes into clean readable lines and bullets."""
+        acronyms = {"OPD", "ICU", "MRI", "CT", "HIPAA", "NABH", "ERGO", "INR", "SLA", "API", "AI"}
+
+        def format_heading(match: re.Match) -> str:
+            heading_raw = match.group(1).strip()
+            words = []
+            for w in heading_raw.split():
+                core = re.sub(r"[^A-Za-z0-9]", "", w)
+                if core.upper() in acronyms:
+                    words.append(w.upper())
+                elif w == "&":
+                    words.append("&")
+                else:
+                    words.append(w.capitalize())
+            return " ".join(words) + ":"
+
+        formatted = re.sub(r"^\d+\.\s+([A-Z0-9\s&/,()-]+?):", format_heading, text.strip())
+        # Convert inline ' - Item' markers into clean newline bullet points
+        formatted = re.sub(r"\s+-\s+", "\n• ", formatted)
+        # Put first sentence/bullet cleanly below heading if inline
+        formatted = re.sub(r":\s+(?=• )", ":\n", formatted)
+        return formatted.strip()
 
     def _calculate_cost(self, model_name: str, in_tokens: int, out_tokens: int, is_fallback: bool) -> float:
         if is_fallback:
