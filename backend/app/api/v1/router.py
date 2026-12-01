@@ -14,6 +14,7 @@ from app.api.v1.endpoints import (
     analytics,
     benchmark,
     settings,
+    tenants,
 )
 
 api_router = APIRouter()
@@ -31,4 +32,5 @@ api_router.include_router(cost.router, prefix="/cost", tags=["Cost & Eviction Ma
 api_router.include_router(analytics.router, prefix="/analytics", tags=["Monitoring & Analytics"])
 api_router.include_router(benchmark.router, prefix="/benchmark", tags=["3-Way Benchmark Runner"])
 api_router.include_router(settings.router, prefix="/settings", tags=["System Settings & Configuration"])
+api_router.include_router(tenants.router, prefix="/tenants", tags=["Tenant Workspaces"])
 api_router.include_router(query.router, tags=["Query Pipeline"])
