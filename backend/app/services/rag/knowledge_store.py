@@ -30,7 +30,7 @@ class KnowledgeStore:
 
     def __init__(self, collection_name: str = "safecache_knowledge_chunks"):
         self.collection_name = collection_name
-        self.persist_directory = "./chroma_db"
+        self.persist_directory = settings.CHROMA_PERSIST_DIR
         self.fallback_file = os.path.join(self.persist_directory, "knowledge_index.json")
         os.makedirs(self.persist_directory, exist_ok=True)
 
@@ -46,8 +46,12 @@ class KnowledgeStore:
                 metadata={"hnsw:space": "cosine"}
             )
             logger.info(f"KnowledgeStore: Connected to ChromaDB collection '{self.collection_name}'")
-        except Exception as e:
+        except BaseException as e:
+            if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                raise
             logger.warning(f"KnowledgeStore: ChromaDB init error ({e}). Using persistent fallback file.")
+            self._chroma_client = None
+            self._chroma_collection = None
 
     def _load_fallback(self) -> Dict[str, Any]:
         if os.path.exists(self.fallback_file):

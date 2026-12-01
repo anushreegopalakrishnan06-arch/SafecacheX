@@ -224,8 +224,8 @@ class LLMAnswerGenerator:
             )
 
         return (
-            f"SafeCache X generated a response for '{query}' using {routing.selected_model} "
-            f"({routing.category.value} tier)."
+            "Unable to generate a verified answer: no relevant documents were found in the knowledge base "
+            "for this tenant, and the external AI provider is temporarily unavailable."
         )
 
     def _calculate_cost(self, model_name: str, in_tokens: int, out_tokens: int, is_fallback: bool) -> float:

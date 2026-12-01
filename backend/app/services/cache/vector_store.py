@@ -35,7 +35,9 @@ class VectorStore:
                 metadata={"hnsw:space": "cosine"}
             )
             logger.info("ChromaDB vector store connected successfully.")
-        except Exception as exc:
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
             logger.warning(f"ChromaDB not initialized ({exc}). Operating with persistent fallback vector index.")
             self._chroma_client = None
             self._chroma_collection = None

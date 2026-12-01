@@ -217,6 +217,17 @@ def test_full_query_pipeline_cache_miss_admission_and_hit(client):
     tenant_id = "test-phase4-e2e"
     query_text = "What is the recommended garbage collection tuning for high throughput JVMs?"
 
+    # Ingest domain knowledge so E2E grounding validates deterministically offline or online
+    jvm_doc = io.BytesIO(
+        b"JVM Performance Guide: For high throughput JVMs, use G1GC or ParallelGC with -XX:MaxGCPauseMillis=200."
+    )
+    upload_res = client.post(
+        "/api/v1/knowledge/upload",
+        data={"tenant_id": tenant_id},
+        files={"file": ("jvm_tuning.txt", jvm_doc, "text/plain")},
+    )
+    assert upload_res.status_code == 200
+
     # First request: Cache Miss -> LLM Generator -> Admitted to Cache
     res1 = client.post(
         "/api/v1/query",

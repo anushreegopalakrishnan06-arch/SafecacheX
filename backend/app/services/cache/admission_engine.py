@@ -63,8 +63,14 @@ class CacheAdmissionEngine:
             logger.info(reason)
             return False, None, reason
 
-        # Rule 3: Do not admit out-of-scope / missing-record disclaimers into cache
-        disclaimer_phrases = ("does not specify", "does not contain records", "no records for")
+        # Rule 3: Do not admit out-of-scope / missing-record / unavailable fallback disclaimers into cache
+        disclaimer_phrases = (
+            "does not specify",
+            "does not contain records",
+            "no records for",
+            "unable to generate a verified answer",
+            "temporarily unavailable",
+        )
         if any(phrase in answer.lower() for phrase in disclaimer_phrases):
             reason = "Admission REJECTED: Out-of-scope or missing-record disclaimer is not cacheable."
             logger.info(reason)

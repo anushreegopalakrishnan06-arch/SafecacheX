@@ -28,6 +28,21 @@ class AnswerValidator:
         """
         # Case 1: Open domain query without retrieved context
         if not context_chunks:
+            ans_l = answer.lower()
+            unavailable_markers = (
+                "unable to generate a verified answer",
+                "temporarily unavailable",
+                "generated a response for",
+            )
+            if any(m in ans_l for m in unavailable_markers):
+                return GroundingEvaluation(
+                    is_grounded=False,
+                    grounding_score=0.0,
+                    verdict="UNVERIFIED",
+                    unsupported_claims=["Live AI provider unavailable and no tenant documents matched."],
+                    matched_sources=[],
+                    reason="No supporting knowledge documents found for this tenant and live AI execution was unavailable.",
+                )
             return GroundingEvaluation(
                 is_grounded=True,
                 grounding_score=0.85,
