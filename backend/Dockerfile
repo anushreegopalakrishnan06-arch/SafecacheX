@@ -39,7 +39,7 @@ USER appuser
 EXPOSE 8000
 
 # Container Healthcheck
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=4 \
     CMD curl -f http://localhost:8000/api/v1/health || exit 1
 
 # Launch production Uvicorn server (single worker prevents SQLite/Chroma lock contention)
