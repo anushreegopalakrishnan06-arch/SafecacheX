@@ -115,13 +115,19 @@ class ModelRouter:
             r"\bstep-by-step\b", r"\bwhy does\b", r"\bexplain how\b",
             r"\bmathematical\b", r"\bcalculate\b", r"\bproof\b"
         ]
-        matches = [p for p in reasoning_patterns if re.search(p, text, re.IGNORECASE)]
-        if len(matches) >= 2:
+        matched_keywords = []
+        for p in reasoning_patterns:
+            hit = re.search(p, text, re.IGNORECASE)
+            if hit:
+                kw = hit.group(0).lower()
+                if kw not in matched_keywords:
+                    matched_keywords.append(kw)
+        if len(matched_keywords) >= 2:
             score += 0.40
-            reasons.append(f"Multiple multi-step reasoning triggers: {matches[:3]}")
-        elif len(matches) == 1:
+            reasons.append(f"Multiple multi-step reasoning triggers ({', '.join(matched_keywords[:3])})")
+        elif len(matched_keywords) == 1:
             score += 0.25
-            reasons.append(f"Analytical reasoning trigger: {matches[0]}")
+            reasons.append(f"Analytical reasoning trigger ({matched_keywords[0]})")
 
         # 3. Code & Technical formatting
         if "```" in text or "def " in text or "class " in text or "function(" in text:
@@ -199,8 +205,10 @@ class ModelRouter:
         if not matching:
             # Fallback to any available online model or local
             matching = [m for m in models if m.is_available]
-
-        chosen = matching[0] if matching else self._get_default_model_obj()
+            chosen = matching[0] if matching else self._get_default_model_obj()
+            category_reason = f"{category_reason} ({desired_category.value} tier currently OFFLINE; routed to '{chosen.model_name}')"
+        else:
+            chosen = matching[0]
         cat_enum = ModelCategory(chosen.category)
 
         # Construct fallback chain
